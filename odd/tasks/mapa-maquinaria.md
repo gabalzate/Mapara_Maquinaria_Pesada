@@ -14,12 +14,12 @@ and publishes the detections (id, source, date, confidence) on a static GitHub P
 
 ## Tasks
 
-- T1 (S4, S5) Scaffold: uv project, README with method, sources and limitations — inline — commit: pending
-- T2 (S1, S3) Yellow-object detector on RGB rasters + tests — inline — commit: pending
-- T3 (S1, S2, S5, S6) OpenAerialMap (CC-BY, cm-scale) ingestion over Colombia → GeoJSON — inline — commit: pending
-- T4 (S1, S2, S5, S6) Sentinel-2 (Planetary Computer) national tile scan, low confidence, mining context → GeoJSON — inline — commit: pending
-- T5 (S3, S4, S6) Leaflet map in docs/ with layers, popups, thumbnails, attribution — inline — commit: pending
-- T6 (S2, S4) GitHub Actions: Pages deploy + scheduled national pipeline — inline — commit: pending
+- T1 (S4, S5) Scaffold: uv project, README with method, sources and limitations — inline — commit: bece5eb
+- T2 (S1, S3) Yellow-object detector on RGB rasters + tests — inline — commit: 4faafdc
+- T3 (S1, S2, S5, S6) OpenAerialMap (CC-BY, cm-scale) ingestion over Colombia → GeoJSON — inline — commit: e22cf48 (full local scan running)
+- T4 (S1, S2, S5, S6) Sentinel-2 (Planetary Computer) national tile scan, low confidence, mining context → GeoJSON — inline — commit: a3972e7, c7f8bb0, e609773 (1/163 tiles scanned)
+- T5 (S3, S4, S6) Leaflet map in docs/ with layers, popups, thumbnails, attribution — inline — commit: b111dc9
+- T6 (S2, S4) GitHub Actions: Pages deploy + scheduled national pipeline — inline — commit: b89d82b, 2557841, d8322bf, 01c5cf9, 46485ce (native review approved: review-61502bcfbb80bbac, review-6f9fc9019450b9ae)
 
 ## Log
 
@@ -27,3 +27,6 @@ and publishes the detections (id, source, date, confidence) on a static GitHub P
 - L2: Answers: imagery "gratis y google ientras sean abiertas"; scope "Toda Colombia"; publication "Automáticas con etiqueta de confianza".
 - L3: Research (2026-12-30): Planet NICFI free access ended April 2025 (now paid TFO) → excluded. Google Maps satellite tiles are not open → excluded; Earth Engine optional only for open datasets. OpenAerialMap STAC (CC-BY-4.0, drone, ~5 cm) has 200+ Colombia items (e.g. Tadó, Chocó). Planetary Computer Sentinel-2 L2A reachable without account. Amazon Mining Watch (Earth Genome) publishes open mining-area GeoJSON for the Amazon basin.
 - L4: Decision: Sentinel-2 at 10 m cannot resolve a ~3x10 m excavator; national S2 layer is labeled low confidence ("firma compatible"), high confidence only from sub-meter open imagery (OAM).
+- L5: Detector calibration on real OAM imagery: first version flagged ~170 blobs in 3 images (sunlit vegetation). Hue max 56 + yellowish-ring context rejection → 5 detections, 1 true excavator kept; remaining false positives are yellow-painted slabs/court logos (documented limitation; next step: trained detector).
+- L6: S2 tile 18NVP (Bajo Cauca): 11 low-confidence anomalies, all inside active alluvial-mining landscapes. ~3.5 min/tile, 163 tiles → weekly Actions batches of 40.
+- L7: Verify (myantc4c-1-ptet) on b89d82b: S2 met, S4 met; defects D1 (job timeout), D2 (git add pathspec fails on first run), D3 (push after main moved) — all fixed in 2557841/01c5cf9; atomic writes added (e609773). Advisory follow-ups: R3-2 (behavioural test of step recovery logic), R4-003 (Pages skips deploy after failed scan even when partial data was committed).
