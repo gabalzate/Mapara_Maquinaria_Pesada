@@ -1,0 +1,30 @@
+[project]
+name = "maquinaria-amarilla"
+version = "0.1.0"
+description = "Detect yellow heavy machinery in open imagery of Colombia and publish it on a static map"
+readme = "README.md"
+authors = [
+    { name = "Gabriel Alzate", email = "gabriel.andres.alzate@gmail.com" }
+]
+requires-python = ">=3.12"
+dependencies = [
+    "numpy>=2.6.0",
+    "pillow>=13.0.0",
+    "planetary-computer>=1.0.0",
+    "pystac-client>=0.9.1",
+    "rasterio>=1.5.2",
+    "requests>=2.34.2",
+    "scipy>=1.18.1",
+]
+
+[project.scripts]
+maquinaria-amarilla = "maquinaria_amarilla:main"
+
+[build-system]
+requires = ["uv_build>=0.13.6,<0.14.0"]
+build-backend = "uv_build"
+
+[dependency-groups]
+dev = [
+    "pytest>=9.2.0",
+]
