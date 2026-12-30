@@ -24,3 +24,4 @@ def test_scan_steps_are_time_bounded_and_need_progress():  # S2
     assert "timeout --kill-after=2m 40m" in t and "timeout --kill-after=2m 260m" in t
     assert t.count("timed out without saving") == 2
     assert "continue-on-error" not in t
+    assert "-eq 137" not in t.replace("# 137", "")
