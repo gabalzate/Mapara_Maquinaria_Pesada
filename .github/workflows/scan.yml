@@ -1,0 +1,51 @@
+name: Scan imagery
+
+on:
+  schedule:
+    - cron: "0 6 * * 1" # Mondays 06:00 UTC (01:00 Colombia)
+  workflow_dispatch:
+    inputs:
+      max_tiles:
+        description: "Sentinel-2 tiles to scan in this run (~3.5 min each)"
+        default: "40"
+      max_items:
+        description: "New OpenAerialMap items to scan (empty = all)"
+        default: ""
+
+permissions:
+  contents: write
+
+concurrency:
+  group: scan
+  cancel-in-progress: false
+
+jobs:
+  scan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 340
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+      - uses: astral-sh/setup-uv@v6
+      - run: uv sync --frozen
+      - run: uv run pytest -q
+      - name: OpenAerialMap (new items)
+        run: uv run maquinaria-amarilla oam ${MAX_ITEMS:+--max-items "$MAX_ITEMS"}
+        env:
+          MAX_ITEMS: ${{ inputs.max_items }}
+      - name: Sentinel-2 (next tiles)
+        # Partial progress is saved after every tile, so a timeout keeps finished tiles.
+        timeout-minutes: 300
+        continue-on-error: true
+        run: uv run maquinaria-amarilla s2 --max-tiles "${MAX_TILES:-40}"
+        env:
+          MAX_TILES: ${{ inputs.max_tiles }}
+      - name: Commit data
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add data/*.json docs/data docs/thumbs
+          git diff --cached --quiet && exit 0
+          git commit -m "data: update detections $(date -u +%Y-%m-%d)"
+          git push
