@@ -1,7 +1,7 @@
 [project]
 name = "maquinaria-amarilla"
 version = "0.1.0"
-description = "Detect yellow heavy machinery in open imagery of Colombia and publish it on a static map"
+description = "Detect yellow and orange heavy machinery in open imagery of Colombia and publish it on a static map"
 readme = "README.md"
 authors = [
     { name = "Gabriel Alzate", email = "gabriel.andres.alzate@gmail.com" }

@@ -1,7 +1,7 @@
-# Maquinaria amarilla en Colombia
+# Mapara Maquinaria Pesada · yellow and orange machinery in Colombia
 
 Open pipeline that searches **open satellite and aerial imagery of Colombia**, detects
-**yellow heavy machinery** (excavators, bulldozers, dump trucks) and publishes every
+**yellow and orange heavy machinery** (excavators, bulldozers, dump trucks) and publishes every
 detection, with its ID and confidence, on a static map served by **GitHub Pages**.
 
 > Detections are automatic and unverified. A point means "visual signature compatible
@@ -24,10 +24,15 @@ Not used: Planet NICFI (free access ended April 2025), Google Maps / Esri satell
 ### OpenAerialMap detector (`src/maquinaria_amarilla/detect.py`)
 
 1. Read each COG at ~0.2 m/pixel from its overviews (no full download).
-2. Keep saturated yellow pixels: hue 38–56°, saturation ≥ 0.5, value ≥ 0.45.
-   Laterite soil (hue < 35°) and dry grass (low saturation) fall outside.
+2. Keep paint-coloured pixels, one pass per colour:
+   - yellow (CAT, JCB, Volvo): hue 38–56°, saturation ≥ 0.5, value ≥ 0.45; dry grass
+     (low saturation) falls outside;
+   - orange (Hitachi, Kubota, Doosan): hue 15–38°, saturation ≥ 0.8, value ≥ 0.8. Orange
+     shares its hue with laterite soil (sat ~0.75, value ~0.78) and clay roof tiles, so
+     only vivid, bright paint qualifies.
 3. Group pixels into blobs; keep 4–120 m² blobs that fill ≥ 35 % of their box.
-4. Reject blobs whose 3 m surrounding ring is itself yellowish (sunlit canopy).
+4. Reject blobs whose 3 m surrounding ring has the same colour family (sunlit canopy for
+   yellow, vivid orange surfaces for orange).
 5. Score = saturation + compactness + typical machine size → `alta ≥ 0.8`, `media ≥ 0.6`.
 
 ### Sentinel-2 national scan (`s2.py`, `s2_detect.py`)
@@ -46,6 +51,9 @@ For each of the ~163 MGRS tiles over Colombia, the least-cloudy scene of the las
 - Colour + shape cannot tell a yellow machine from a yellow-painted slab or court logo:
   expect false positives in `media`. A trained object detector (YOLO on labelled OAM
   crops) is the next step to raise precision.
+- Orange is harder than yellow: an orange machine parked on vivid orange laterite is
+  rejected by the contrast rule, and orange tarps or vehicles can be false positives.
+  Sentinel-2 searches yellow only (an orange sub-pixel is indistinguishable from laterite).
 - OpenAerialMap coverage is sparse (wherever someone flew a drone).
 - Sentinel-2 cannot resolve machines; its layer is an indicator only.
 - The simplified boundary excludes the San Andrés archipelago.
@@ -75,6 +83,7 @@ was scanned, so the next run only processes new imagery or newer scenes.
 | `id` | `oam-1a876ff2-000`, `s2-18NVP-20260810-000` |
 | `fuente`, `imagen`, `fecha`, `resolucion_m` | source, image title or scene, acquisition date |
 | `score`, `confianza` | 0–1 heuristic score, `alta` / `media` / `baja` |
+| `color` | `amarillo` or `naranja` |
 | `area_m2` / `pixeles` | blob size |
 | `miniatura` | crop around the detection (`docs/thumbs/`) |
 | `licencia` | attribution required by the imagery licence |

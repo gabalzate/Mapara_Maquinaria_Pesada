@@ -7,11 +7,9 @@ data/oam_processed.json so scheduled runs only scan new imagery.
 
 from __future__ import annotations
 
-import json
 import sys
 from datetime import datetime, timezone
 
-import numpy as np
 import rasterio
 import requests
 from rasterio.enums import Resampling
@@ -26,14 +24,16 @@ from .common import (
     bbox_intersects_colombia,
     confidence_label,
     dedupe,
+    THUMBS,
     load_collection,
+    load_state,
     make_feature,
     point_in_colombia,
+    save_state,
     save_thumb,
-    write_atomic,
     write_collection,
 )
-from .detect import detect_yellow_objects
+from .detect import DETECTOR_VERSION, detect_yellow_objects
 
 STAC = "https://api.imagery.hotosm.org/stac/search"
 TARGET_GSD = 0.2  # metres per pixel used for detection
@@ -109,9 +109,10 @@ def scan_item(item: dict) -> list[dict]:
             "fecha": date,
             "resolucion_m": round(gsd, 3),
             "area_m2": d["area_m2"],
+            "color": d["color"],
             "score": d["score"],
             "confianza": confidence_label(d["score"]),
-            "metodo": "color HSV + forma (detect.py)",
+            "metodo": "color HSV (amarillo/naranja) + forma + contraste (detect.py)",
             "verificado": False,
             "miniatura": thumb,
             "licencia": f"CC-BY-4.0 © {provider} vía OpenAerialMap",
@@ -120,8 +121,12 @@ def scan_item(item: dict) -> list[dict]:
 
 
 def run(max_items: int | None = None) -> None:
-    state = json.loads(STATE.read_text()) if STATE.exists() else {}
-    features = load_collection(OUT)
+    state, reset = load_state(STATE, DETECTOR_VERSION)
+    features = [] if reset else load_collection(OUT)
+    if reset:
+        print(f"OAM: detector v{DETECTOR_VERSION} differs from saved state, rescanning all", file=sys.stderr)
+        for old in THUMBS.glob("oam-*.jpg"):
+            old.unlink()
     items = [it for it in search_items() if it["id"] not in state]
     print(f"OAM: {len(items)} new items to scan", file=sys.stderr)
     for i, item in enumerate(items[:max_items]):
@@ -137,5 +142,6 @@ def run(max_items: int | None = None) -> None:
             "fuente": "OpenAerialMap",
             "actualizado": datetime.now(timezone.utc).isoformat(timespec="seconds"),
             "imagenes_procesadas": len(state),
+            "detector": DETECTOR_VERSION,
         })
-        write_atomic(STATE, json.dumps(state, indent=0, sort_keys=True))  # after data: crash-safe
+        save_state(STATE, state, DETECTOR_VERSION)  # after data: crash-safe

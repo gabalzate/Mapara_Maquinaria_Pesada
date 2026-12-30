@@ -22,7 +22,7 @@ const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "
 
 function popup(p, lat, lon) {
   const rows = [
-    ["Fuente", p.fuente], ["Imagen", p.imagen], ["Fecha", p.fecha],
+    ["Color", p.color || "amarillo"], ["Fuente", p.fuente], ["Imagen", p.imagen], ["Fecha", p.fecha],
     ["Resolución", `${p.resolucion_m} m/píxel`], ["Puntaje", p.score],
     p.area_m2 != null ? ["Área", `${p.area_m2} m²`] : null,
     ["Método", p.metodo], ["Coordenadas", `${lat.toFixed(5)}, ${lon.toFixed(5)}`],
@@ -55,9 +55,11 @@ function selected(attr) {
 function render() {
   const conf = selected("data-conf");
   const src = selected("data-src");
+  const col = selected("data-color");
   const q = document.getElementById("search").value.trim().toLowerCase();
   cluster.clearLayers();
   const shown = features.filter((f) => conf.has(f.properties.confianza) && src.has(f.properties.fuente)
+    && col.has(f.properties.color || "amarillo")
     && (!q || f.properties.id.toLowerCase().includes(q)));
   cluster.addLayers(shown.map((f) => markers.get(f.properties.id)));
   if (q && shown.length === 1) {
@@ -82,6 +84,7 @@ async function load() {
   }
   for (const f of features) markers.set(f.properties.id, marker(f));
   for (const c of ["alta", "media", "baja"]) document.getElementById(`n-${c}`).textContent = count((f) => f.properties.confianza === c);
+  for (const c of ["amarillo", "naranja"]) document.getElementById(`n-${c}`).textContent = count((f) => (f.properties.color || "amarillo") === c);
   document.getElementById("n-oam").textContent = count((f) => f.properties.fuente === "OpenAerialMap");
   document.getElementById("n-s2").textContent = count((f) => f.properties.fuente === "Sentinel-2 L2A");
   document.getElementById("meta").textContent = metas.map((m) =>

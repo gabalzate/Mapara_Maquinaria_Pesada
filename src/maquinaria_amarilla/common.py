@@ -93,6 +93,20 @@ def write_atomic(path: Path, text: str) -> None:
     tmp.replace(path)
 
 
+def load_state(path: Path, version: int) -> tuple[dict, bool]:
+    """Processed-item state; (state, reset). A different detector version resets it."""
+    if not path.exists():
+        return {}, False
+    data = json.loads(path.read_text())
+    if data.get("detector") != version or not isinstance(data.get("items"), dict):
+        return {}, True
+    return data["items"], False
+
+
+def save_state(path: Path, items: dict, version: int) -> None:
+    write_atomic(path, json.dumps({"detector": version, "items": items}, indent=0, sort_keys=True))
+
+
 def save_thumb(rgb: np.ndarray, row: float, col: float, half: int, name: str,
                bbox: tuple[int, int, int, int] | None = None) -> str:
     """Crop a square around (row, col), outline bbox, save JPEG under docs/thumbs."""

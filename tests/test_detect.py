@@ -6,6 +6,8 @@ PX = 0.25  # metres per pixel
 SOIL = (139, 94, 60)  # brown exposed soil
 YELLOW = (240, 190, 20)  # construction-machinery yellow
 LATERITE = (200, 110, 50)  # orange tropical soil
+ORANGE = (243, 112, 33)  # Hitachi / Kubota style machinery orange
+TERRACOTTA = (180, 80, 50)  # clay roof tiles
 
 
 def scene(bg=SOIL, size=400):
@@ -71,6 +73,43 @@ def test_yellow_blob_inside_yellowish_patch_is_ignored():
 def test_machine_next_to_green_vegetation_is_still_detected():
     img = paint(scene(bg=(40, 90, 40)), 100, 100, 3, 8, YELLOW)
     assert len(detect_yellow_objects(img, PX)) == 1
+
+
+def test_yellow_detection_reports_its_colour():
+    img = paint(scene(), 100, 200, 3, 8, YELLOW)
+    assert [d["color"] for d in detect_yellow_objects(img, PX)] == ["amarillo"]
+
+
+def test_orange_machine_on_brown_soil_is_detected():
+    img = paint(scene(), 100, 200, 3, 8, ORANGE)
+    dets = detect_yellow_objects(img, PX)
+    assert len(dets) == 1
+    assert dets[0]["color"] == "naranja"
+    assert abs(dets[0]["area_m2"] - 24) < 1
+    assert 0.5 <= dets[0]["score"] <= 1.0
+
+
+def test_orange_machine_next_to_vegetation_is_detected():
+    img = paint(scene(bg=(40, 90, 40)), 100, 100, 3, 8, ORANGE)
+    assert [d["color"] for d in detect_yellow_objects(img, PX)] == ["naranja"]
+
+
+def test_yellow_and_orange_machines_are_both_found():
+    img = paint(scene(), 50, 50, 3, 8, YELLOW)
+    paint(img, 300, 250, 3, 8, ORANGE)
+    assert sorted(d["color"] for d in detect_yellow_objects(img, PX)) == ["amarillo", "naranja"]
+
+
+def test_terracotta_roof_is_not_machinery():
+    img = paint(scene(bg=(90, 90, 90)), 100, 100, 4, 10, TERRACOTTA)
+    assert detect_yellow_objects(img, PX) == []
+
+
+def test_orange_spot_inside_vivid_orange_area_is_ignored():
+    # bright orange paint on a large vivid orange surface (e.g. painted court)
+    img = paint(scene(), 60, 60, 20, 20, (235, 120, 45))
+    paint(img, 100, 100, 3, 8, ORANGE)
+    assert detect_yellow_objects(img, PX) == []
 
 
 def test_nodata_pixels_are_ignored():

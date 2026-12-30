@@ -160,6 +160,7 @@ def scan_tile(item) -> list[dict]:
             "fecha": date,
             "resolucion_m": 10,
             "pixeles": d["pixels"],
+            "color": "amarillo",
             "score": d["score"],
             "confianza": confidence_label(d["score"], cap="baja"),
             "metodo": "anomalía espectral sub-píxel en suelo desnudo (s2_detect.py)",

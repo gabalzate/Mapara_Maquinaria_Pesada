@@ -1,4 +1,4 @@
-"""Colour + shape detector for yellow heavy machinery in RGB rasters.
+"""Colour + shape detector for yellow and orange heavy machinery in RGB rasters.
 
 Construction machinery paint ("CAT yellow") is a saturated yellow, hue around
 40-60 degrees. Tropical soils (laterite) are orange (hue < 35) and dry grass is
@@ -11,14 +11,22 @@ from __future__ import annotations
 import numpy as np
 from scipy import ndimage
 
-HUE_MIN, HUE_MAX = 38.0, 56.0  # degrees; above ~56 sunlit vegetation dominates
-SAT_MIN = 0.5
-VAL_MIN = 0.45
+DETECTOR_VERSION = 2  # bump on any detection change: forces a full rescan
 MIN_AREA_M2 = 4.0
 MAX_AREA_M2 = 120.0
 TYPICAL_AREA_M2 = (8.0, 60.0)  # excavators, bulldozers, dump trucks
 RING_M = 3.0  # context ring width around a blob
-RING_MAX_YELLOWISH = 0.35  # machines contrast with their surroundings
+RING_MAX_SIMILAR = 0.35  # machines contrast with their surroundings
+
+# Per colour: (hue_min, hue_max, sat_min, val_min) of the paint, and of the
+# broader "similar surroundings" class used for the context ring.
+# Yellow paint: hue 38-56 (sunlit vegetation dominates above ~56).
+# Orange paint (Hitachi, Kubota, Doosan): hue 15-38 like laterite soil, so it
+# must be far more saturated and brighter (laterite ~ sat .75, val .78).
+COLOURS = {
+    "amarillo": {"paint": (38.0, 56.0, 0.5, 0.45), "similar": (30.0, 80.0, 0.3, 0.0)},
+    "naranja": {"paint": (15.0, 38.0, 0.8, 0.8), "similar": (12.0, 40.0, 0.65, 0.65)},
+}
 
 
 def rgb_to_hsv(rgb: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
@@ -38,15 +46,9 @@ def rgb_to_hsv(rgb: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     return hue, sat, mx
 
 
-def yellow_mask(rgb: np.ndarray) -> np.ndarray:
-    hue, sat, val = rgb_to_hsv(rgb)
-    return (hue >= HUE_MIN) & (hue <= HUE_MAX) & (sat >= SAT_MIN) & (val >= VAL_MIN)
-
-
-def yellowish_mask(rgb: np.ndarray) -> np.ndarray:
-    """Broad yellow/yellow-green: sunlit canopy, dry grass, painted areas."""
-    hue, sat, _ = rgb_to_hsv(rgb)
-    return (hue >= 30.0) & (hue <= 80.0) & (sat >= 0.3)
+def hsv_range(hsv, hue_min, hue_max, sat_min, val_min) -> np.ndarray:
+    hue, sat, val = hsv
+    return (hue >= hue_min) & (hue <= hue_max) & (sat >= sat_min) & (val >= val_min)
 
 
 def detect_yellow_objects(
@@ -56,12 +58,20 @@ def detect_yellow_objects(
     min_area_m2: float = MIN_AREA_M2,
     max_area_m2: float = MAX_AREA_M2,
 ) -> list[dict]:
-    """Find machine-sized saturated yellow blobs.
+    """Find machine-sized blobs painted in machinery yellow or orange.
 
     Returns dicts with pixel centre (row, col), bbox (r0, c0, r1, c1),
-    area_m2 and a heuristic score in [0, 1].
+    area_m2, color ('amarillo' | 'naranja') and a heuristic score in [0, 1].
     """
-    mask = yellow_mask(rgb)
+    hsv = rgb_to_hsv(rgb)
+    out: list[dict] = []
+    for colour, spec in COLOURS.items():
+        out += _detect_colour(hsv, colour, spec, pixel_size_m, valid, min_area_m2, max_area_m2)
+    return out
+
+
+def _detect_colour(hsv, colour, spec, pixel_size_m, valid, min_area_m2, max_area_m2) -> list[dict]:
+    mask = hsv_range(hsv, *spec["paint"])
     if valid is not None:
         mask &= valid
     if pixel_size_m < 0.5:
@@ -70,8 +80,9 @@ def detect_yellow_objects(
     if n == 0:
         return []
 
-    _, sat, _ = rgb_to_hsv(rgb)
-    broad = yellowish_mask(rgb)
+    sat = hsv[1]
+    sat_min = spec["paint"][2]
+    similar = hsv_range(hsv, *spec["similar"])
     ring_px = max(1, int(round(RING_M / pixel_size_m)))
     h, w = mask.shape
     px_area = pixel_size_m ** 2
@@ -91,10 +102,10 @@ def detect_yellow_objects(
         ring = ndimage.binary_dilation(own, iterations=ring_px) & ~own
         if valid is not None:
             ring &= valid[r0:r1, c0:c1]
-        if ring.any() and broad[r0:r1, c0:c1][ring].mean() > RING_MAX_YELLOWISH:
+        if ring.any() and similar[r0:r1, c0:c1][ring].mean() > RING_MAX_SIMILAR:
             continue
         rows, cols = np.nonzero(blob)
-        sat_term = float(np.clip((sat[sl][blob].mean() - SAT_MIN) / (1 - SAT_MIN), 0, 1))
+        sat_term = float(np.clip((sat[sl][blob].mean() - sat_min) / (1 - sat_min), 0, 1))
         lo, hi = TYPICAL_AREA_M2
         area_term = 1.0 if lo <= area <= hi else 0.5
         score = 0.4 * sat_term + 0.3 * fill + 0.3 * area_term
@@ -103,6 +114,7 @@ def detect_yellow_objects(
             "col": float(cols.mean() + sl[1].start),
             "bbox": (sl[0].start, sl[1].start, sl[0].stop, sl[1].stop),
             "area_m2": round(area, 1),
+            "color": colour,
             "score": round(score, 3),
         })
     return out
