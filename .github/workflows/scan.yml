@@ -28,8 +28,10 @@ jobs:
         with:
           ref: main
       - uses: astral-sh/setup-uv@v6
-      - run: uv sync --frozen
-      - run: uv run pytest -q
+      - id: setup
+        run: uv sync --frozen
+      - id: tests
+        run: uv run pytest -q
       # Progress is saved after every item/tile. A time budget hit (exit 124) is a
       # recoverable stop only if the state file changed (at least one unit saved);
       # a stalled run or any other failure fails the workflow.
@@ -37,18 +39,20 @@ jobs:
       - name: OpenAerialMap (new items)
         run: |
           before=$(sha256sum data/oam_processed.json 2>/dev/null || true)
-          timeout 40m uv run maquinaria-amarilla oam ${MAX_ITEMS:+--max-items "$MAX_ITEMS"} \
-            || { rc=$?; [ "$rc" -eq 124 ] || exit "$rc"
+          timeout --kill-after=2m 40m uv run maquinaria-amarilla oam ${MAX_ITEMS:+--max-items "$MAX_ITEMS"} \
+            || { rc=$?; { [ "$rc" -eq 124 ] || [ "$rc" -eq 137 ]; } || exit "$rc"
                  [ "$before" != "$(sha256sum data/oam_processed.json 2>/dev/null || true)" ] \
                    || { echo "::error::OAM timed out without saving any item"; exit 1; }
                  echo "::warning::OAM time budget reached; partial progress kept"; }
         env:
           MAX_ITEMS: ${{ inputs.max_items }}
       - name: Sentinel-2 (next tiles)
+        # Independent of OAM: still runs when the OAM step failed (job stays failed).
+        if: ${{ !cancelled() && steps.tests.outcome == 'success' }}
         run: |
           before=$(sha256sum data/s2_processed.json 2>/dev/null || true)
-          timeout 260m uv run maquinaria-amarilla s2 --max-tiles "${MAX_TILES:-40}" \
-            || { rc=$?; [ "$rc" -eq 124 ] || exit "$rc"
+          timeout --kill-after=2m 260m uv run maquinaria-amarilla s2 --max-tiles "${MAX_TILES:-40}" \
+            || { rc=$?; { [ "$rc" -eq 124 ] || [ "$rc" -eq 137 ]; } || exit "$rc"
                  [ "$before" != "$(sha256sum data/s2_processed.json 2>/dev/null || true)" ] \
                    || { echo "::error::S2 timed out without saving any tile"; exit 1; }
                  echo "::warning::S2 time budget reached; partial progress kept"; }
@@ -60,7 +64,8 @@ jobs:
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add data/*.json docs/data docs/thumbs
+          mkdir -p docs/data docs/thumbs  # first runs may have produced nothing yet
+          git add -A -- data docs/data docs/thumbs
           git diff --cached --quiet && exit 0
           git commit -m "data: update detections $(date -u +%Y-%m-%d)"
           for attempt in 1 2 3; do

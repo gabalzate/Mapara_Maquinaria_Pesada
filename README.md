@@ -86,7 +86,7 @@ Link to one detection with `?id=<id>`, e.g. `https://<user>.github.io/<repo>/?id
 
 1. Create a GitHub repository and push this branch.
 2. Settings → Pages → Source: **GitHub Actions**.
-3. `.github/workflows/pages.yml` deploys `docs/` on every push to `main`;
+3. `.github/workflows/pages.yml` deploys `docs/` on pushes to `main` that change `docs/**`, after each successful scan, and on demand;
    `.github/workflows/scan.yml` scans new imagery weekly (and on demand) and commits the data.
 
 ## Licences
