@@ -11,6 +11,8 @@ and publishes the detections (id, source, date, confidence) on a static GitHub P
 - S4: "para subir a un portal público como github pages" — static site, no backend.
 - S5: Imagery sources: "gratis y google ientras sean abiertas" — only free/open-licensed imagery.
 - S6: Publication: "Automáticas con etiqueta de confianza" — automatic detections are published, each labeled with its confidence.
+- S7: "También la maquinaria puede ser naranja.  Asi que debemos integrar eso" — detect orange machinery as well as yellow.
+- S8: "Crea el repositorio llamado Mapara_Maquinaria_Pesada" — GitHub repository with that exact name, published via GitHub Pages.
 
 ## Tasks
 
@@ -20,6 +22,9 @@ and publishes the detections (id, source, date, confidence) on a static GitHub P
 - T4 (S1, S2, S5, S6) Sentinel-2 (Planetary Computer) national tile scan, low confidence, mining context → GeoJSON — inline — commit: a3972e7, c7f8bb0, e609773 (1/163 tiles scanned)
 - T5 (S3, S4, S6) Leaflet map in docs/ with layers, popups, thumbnails, attribution — inline — commit: b111dc9
 - T6 (S2, S4) GitHub Actions: Pages deploy + scheduled national pipeline — inline — commit: b89d82b, 2557841, d8322bf, 01c5cf9, 46485ce (native review approved: review-61502bcfbb80bbac, review-6f9fc9019450b9ae)
+- T7 (S1, S3, S6, S7) Orange machinery in the OAM detector (+ colour property on map); S2 stays yellow-only — inline — commit: 1ef4c06
+- T8 (S2, S7) Detector version in scan state so detector changes trigger a full OAM rescan; rescan — inline — commit: pending
+- T9 (S4, S8) Create public repo gabalzate/Mapara_Maquinaria_Pesada, push as main, enable Pages (GitHub Actions) — inline — commit: n/a (repo created, main pushed at 1ef4c06)
 
 ## Log
 
@@ -30,3 +35,6 @@ and publishes the detections (id, source, date, confidence) on a static GitHub P
 - L5: Detector calibration on real OAM imagery: first version flagged ~170 blobs in 3 images (sunlit vegetation). Hue max 56 + yellowish-ring context rejection → 5 detections, 1 true excavator kept; remaining false positives are yellow-painted slabs/court logos (documented limitation; next step: trained detector).
 - L6: S2 tile 18NVP (Bajo Cauca): 11 low-confidence anomalies, all inside active alluvial-mining landscapes. ~3.5 min/tile, 163 tiles → weekly Actions batches of 40.
 - L7: Verify (myantc4c-1-ptet) on b89d82b: S2 met, S4 met; defects D1 (job timeout), D2 (git add pathspec fails on first run), D3 (push after main moved) — all fixed in 2557841/01c5cf9; atomic writes added (e609773). Advisory follow-ups: R3-2 (behavioural test of step recovery logic), R4-003 (Pages skips deploy after failed scan even when partial data was committed).
+- L8: "Listo, entiendo.  Continua.  Crea el repositorio llamado Mapara_Maquinaria_Pesada\n\nTambién la maquinaria puede ser naranja.  Asi que debemos integrar eso"
+- L9: Decision: orange paint (e.g. 243,112,33: hue 22, sat .86, val .95) shares hue with laterite (200,110,50: hue 24, sat .75, val .78); separate by higher saturation/value and contrast with the surrounding ring. Not added to Sentinel-2: 1/3 orange sub-pixel over laterite is indistinguishable. Stopped the running OAM scan (old detector, 36 items).
+- L10: Orange detector (hue 15-38, sat>=.8, val>=.8, vivid-orange ring rejection) — 33 tests pass; real OAM sanity: yellow results identical to v1 on the first 5 items (1/0/4/0/0), no orange in them. Assess on 1ef4c06: medium, review not due. Repo https://github.com/gabalzate/Mapara_Maquinaria_Pesada created public, Pages build_type=workflow, URL https://gabalzate.github.io/Mapara_Maquinaria_Pesada/.
