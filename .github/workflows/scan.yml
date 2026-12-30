@@ -30,22 +30,43 @@ jobs:
       - uses: astral-sh/setup-uv@v6
       - run: uv sync --frozen
       - run: uv run pytest -q
+      # Progress is saved after every item/tile. Only a time budget hit (exit 124)
+      # counts as a recoverable stop; any other failure fails the workflow.
+      # Budget: setup ~10 + OAM 40 + S2 260 leaves ~30 min to commit (job: 340).
       - name: OpenAerialMap (new items)
-        run: uv run maquinaria-amarilla oam ${MAX_ITEMS:+--max-items "$MAX_ITEMS"}
+        run: |
+          timeout 40m uv run maquinaria-amarilla oam ${MAX_ITEMS:+--max-items "$MAX_ITEMS"} \
+            || { rc=$?; [ "$rc" -eq 124 ] || exit "$rc"; echo "::warning::OAM time budget reached; partial progress kept"; }
         env:
           MAX_ITEMS: ${{ inputs.max_items }}
       - name: Sentinel-2 (next tiles)
-        # Partial progress is saved after every tile, so a timeout keeps finished tiles.
-        timeout-minutes: 300
-        continue-on-error: true
-        run: uv run maquinaria-amarilla s2 --max-tiles "${MAX_TILES:-40}"
+        run: |
+          timeout 260m uv run maquinaria-amarilla s2 --max-tiles "${MAX_TILES:-40}" \
+            || { rc=$?; [ "$rc" -eq 124 ] || exit "$rc"; echo "::warning::S2 time budget reached; partial progress kept"; }
         env:
           MAX_TILES: ${{ inputs.max_tiles }}
       - name: Commit data
+        # Also after a failed scan step: keep finished work (the job still fails).
+        if: ${{ !cancelled() }}
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add data/*.json docs/data docs/thumbs
           git diff --cached --quiet && exit 0
           git commit -m "data: update detections $(date -u +%Y-%m-%d)"
-          git push
+          for attempt in 1 2 3; do
+            git pull --rebase origin main && git push origin HEAD:main && exit 0
+            git rebase --abort 2>/dev/null || true
+            sleep $((attempt * 15))
+          done
+          exit 1
+      - name: Keep results if they could not be pushed
+        if: ${{ failure() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: scan-results-${{ github.run_id }}
+          path: |
+            data/*.json
+            docs/data
+            docs/thumbs
+          retention-days: 30
