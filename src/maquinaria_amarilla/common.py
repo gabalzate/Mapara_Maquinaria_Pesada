@@ -83,7 +83,14 @@ def load_collection(path: Path) -> list[dict]:
 def write_collection(path: Path, features: list[dict], meta: dict) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     data = {"type": "FeatureCollection", "metadata": meta, "features": features}
-    path.write_text(json.dumps(data, ensure_ascii=False, separators=(",", ":")))
+    write_atomic(path, json.dumps(data, ensure_ascii=False, separators=(",", ":")))
+
+
+def write_atomic(path: Path, text: str) -> None:
+    """Write via a temp file + rename so an interrupted run never leaves a truncated file."""
+    tmp = path.with_suffix(path.suffix + ".tmp")
+    tmp.write_text(text)
+    tmp.replace(path)
 
 
 def save_thumb(rgb: np.ndarray, row: float, col: float, half: int, name: str,

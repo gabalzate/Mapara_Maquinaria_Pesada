@@ -34,6 +34,7 @@ from .common import (
     make_feature,
     point_in_colombia,
     save_thumb,
+    write_atomic,
     write_collection,
 )
 from .oam import GDAL_ENV
@@ -191,4 +192,4 @@ def run(tiles: list[str] | None = None, max_tiles: int | None = None, months: in
             "tiles_procesados": len(state),
             "tiles_totales": len(scenes),
         })
-        STATE.write_text(json.dumps(state, indent=0, sort_keys=True))  # after data: crash-safe
+        write_atomic(STATE, json.dumps(state, indent=0, sort_keys=True))  # after data: crash-safe

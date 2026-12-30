@@ -30,6 +30,7 @@ from .common import (
     make_feature,
     point_in_colombia,
     save_thumb,
+    write_atomic,
     write_collection,
 )
 from .detect import detect_yellow_objects
@@ -137,4 +138,4 @@ def run(max_items: int | None = None) -> None:
             "actualizado": datetime.now(timezone.utc).isoformat(timespec="seconds"),
             "imagenes_procesadas": len(state),
         })
-        STATE.write_text(json.dumps(state, indent=0, sort_keys=True))  # after data: crash-safe
+        write_atomic(STATE, json.dumps(state, indent=0, sort_keys=True))  # after data: crash-safe
