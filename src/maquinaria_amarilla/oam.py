@@ -132,9 +132,9 @@ def run(max_items: int | None = None) -> None:
         features = [f for f in features if f["properties"]["item"] != item["id"]] + feats
         state[item["id"]] = len(feats)
         print(f"  [{i + 1}] {item['properties'].get('title')}: {len(feats)}", file=sys.stderr)
-        STATE.write_text(json.dumps(state, indent=0, sort_keys=True))
         write_collection(OUT, features, {
             "fuente": "OpenAerialMap",
             "actualizado": datetime.now(timezone.utc).isoformat(timespec="seconds"),
             "imagenes_procesadas": len(state),
         })
+        STATE.write_text(json.dumps(state, indent=0, sort_keys=True))  # after data: crash-safe

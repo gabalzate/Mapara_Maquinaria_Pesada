@@ -185,10 +185,10 @@ def run(tiles: list[str] | None = None, max_tiles: int | None = None, months: in
         features = [f for f in features if f["properties"].get("tile") != tile] + feats
         state[tile] = item.id
         print(f"  [{i + 1}] {tile} {item.id}: {len(feats)}", file=sys.stderr)
-        STATE.write_text(json.dumps(state, indent=0, sort_keys=True))
         write_collection(OUT, features, {
             "fuente": "Sentinel-2 L2A (Planetary Computer)",
             "actualizado": datetime.now(timezone.utc).isoformat(timespec="seconds"),
             "tiles_procesados": len(state),
             "tiles_totales": len(scenes),
         })
+        STATE.write_text(json.dumps(state, indent=0, sort_keys=True))  # after data: crash-safe
