@@ -1,0 +1,96 @@
+# Maquinaria amarilla en Colombia
+
+Open pipeline that searches **open satellite and aerial imagery of Colombia**, detects
+**yellow heavy machinery** (excavators, bulldozers, dump trucks) and publishes every
+detection, with its ID and confidence, on a static map served by **GitHub Pages**.
+
+> Detections are automatic and unverified. A point means "visual signature compatible
+> with yellow machinery", never proof of illegal activity.
+
+## How it works
+
+The key constraint is resolution: an excavator is about 3 × 10 m.
+
+| Source | Resolution | Licence | What it can show | Confidence |
+|---|---|---|---|---|
+| [OpenAerialMap](https://openaerialmap.org) (drones, HOT, municipalities) | ~5 cm – 1 m | CC-BY 4.0 | The machine itself | alta / media / baja |
+| [Sentinel-2 L2A](https://planetarycomputer.microsoft.com/dataset/sentinel-2-l2a) via Planetary Computer | 10 m | Copernicus open data | A sub-pixel yellow anomaly in bare soil | always **baja** |
+| [ESA WorldCover](https://planetarycomputer.microsoft.com/dataset/esa-worldcover) | 10 m | CC-BY 4.0 | Urban mask (excludes taxis, roofs) | — |
+| [geoBoundaries](https://www.geoboundaries.org) COL ADM0 | — | CC-BY 4.0 | Country boundary | — |
+
+Not used: Planet NICFI (free access ended April 2025), Google Maps / Esri satellite tiles
+(not openly licensed for automated analysis; Esri is only a display basemap on the map).
+
+### OpenAerialMap detector (`src/maquinaria_amarilla/detect.py`)
+
+1. Read each COG at ~0.2 m/pixel from its overviews (no full download).
+2. Keep saturated yellow pixels: hue 38–56°, saturation ≥ 0.5, value ≥ 0.45.
+   Laterite soil (hue < 35°) and dry grass (low saturation) fall outside.
+3. Group pixels into blobs; keep 4–120 m² blobs that fill ≥ 35 % of their box.
+4. Reject blobs whose 3 m surrounding ring is itself yellowish (sunlit canopy).
+5. Score = saturation + compactness + typical machine size → `alta ≥ 0.8`, `media ≥ 0.6`.
+
+### Sentinel-2 national scan (`s2.py`, `s2_detect.py`)
+
+For each of the ~163 MGRS tiles over Colombia, the least-cloudy scene of the last 6 months:
+
+1. Coarse 60 m pass: bare soil (NDVI < 0.3), no cloud/shadow/water (SCL), not urban.
+2. Fine 10 m pass only on those blocks: 1–4 pixel clusters with yellowness
+   `(B03 − B02)/(B03 + B02) ≥ 0.4` that are brighter than their 7×7 neighbourhood.
+3. Up to 25 detections per tile, capped at `baja`. In practice they land in active
+   alluvial mining areas (pits, turbid rivers), useful as "activity with a compatible
+   signature", not as identified machines.
+
+### Known limitations
+
+- Colour + shape cannot tell a yellow machine from a yellow-painted slab or court logo:
+  expect false positives in `media`. A trained object detector (YOLO on labelled OAM
+  crops) is the next step to raise precision.
+- OpenAerialMap coverage is sparse (wherever someone flew a drone).
+- Sentinel-2 cannot resolve machines; its layer is an indicator only.
+- The simplified boundary excludes the San Andrés archipelago.
+
+## Usage
+
+Requires [uv](https://docs.astral.sh/uv/).
+
+```bash
+uv sync
+uv run pytest                                   # detector tests
+uv run maquinaria-amarilla oam --max-items 10   # scan new OpenAerialMap imagery
+uv run maquinaria-amarilla s2 --tiles 18NVP     # scan specific Sentinel-2 tiles
+uv run maquinaria-amarilla s2 --max-tiles 20    # next 20 unscanned tiles
+python3 -m http.server -d docs                  # preview the map at localhost:8000
+```
+
+Runs are incremental: `data/oam_processed.json` and `data/s2_processed.json` record what
+was scanned, so the next run only processes new imagery or newer scenes.
+
+### Output
+
+`docs/data/oam.geojson` and `docs/data/s2.geojson`, one point per detection:
+
+| Property | Example |
+|---|---|
+| `id` | `oam-1a876ff2-000`, `s2-18NVP-20260810-000` |
+| `fuente`, `imagen`, `fecha`, `resolucion_m` | source, image title or scene, acquisition date |
+| `score`, `confianza` | 0–1 heuristic score, `alta` / `media` / `baja` |
+| `area_m2` / `pixeles` | blob size |
+| `miniatura` | crop around the detection (`docs/thumbs/`) |
+| `licencia` | attribution required by the imagery licence |
+| `verificado` | `false` until a human reviews it |
+
+Link to one detection with `?id=<id>`, e.g. `https://<user>.github.io/<repo>/?id=oam-1a876ff2-000`.
+
+## Publishing on GitHub Pages
+
+1. Create a GitHub repository and push this branch.
+2. Settings → Pages → Source: **GitHub Actions**.
+3. `.github/workflows/pages.yml` deploys `docs/` on every push to `main`;
+   `.github/workflows/scan.yml` scans new imagery weekly (and on demand) and commits the data.
+
+## Licences
+
+Code: MIT. Detections inherit the attribution of their imagery: OpenAerialMap items are
+CC-BY 4.0 (provider named on each point); Sentinel-2 crops "contain modified Copernicus
+Sentinel data".

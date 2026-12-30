@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Maquinaria amarilla en Colombia · detecciones satelitales</title>
+  <meta name="description" content="Mapa abierto de detecciones automáticas de maquinaria amarilla en imágenes satelitales y aéreas abiertas de Colombia.">
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" crossorigin="">
+  <link rel="stylesheet" href="https://unpkg.com/leaflet.markercluster@1.5.3/dist/MarkerCluster.css" crossorigin="">
+  <link rel="stylesheet" href="https://unpkg.com/leaflet.markercluster@1.5.3/dist/MarkerCluster.Default.css" crossorigin="">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <aside id="panel">
+    <h1>Maquinaria amarilla en Colombia</h1>
+    <p class="warn"><strong>Detecciones automáticas, no verificadas.</strong>
+      Un punto indica una firma visual compatible con maquinaria pesada amarilla,
+      no prueba de actividad ilegal.</p>
+
+    <section>
+      <h2>Confianza</h2>
+      <label><input type="checkbox" data-conf="alta" checked> <span class="dot alta"></span> Alta <b id="n-alta">0</b></label>
+      <label><input type="checkbox" data-conf="media" checked> <span class="dot media"></span> Media <b id="n-media">0</b></label>
+      <label><input type="checkbox" data-conf="baja" checked> <span class="dot baja"></span> Baja <b id="n-baja">0</b></label>
+    </section>
+
+    <section>
+      <h2>Fuente</h2>
+      <label><input type="checkbox" data-src="OpenAerialMap" checked> OpenAerialMap (dron, ~5 cm) <b id="n-oam">0</b></label>
+      <label><input type="checkbox" data-src="Sentinel-2 L2A" checked> Sentinel-2 (10 m) <b id="n-s2">0</b></label>
+    </section>
+
+    <section>
+      <h2>Buscar por ID</h2>
+      <input id="search" type="search" placeholder="p. ej. oam-1a876ff2-000" autocomplete="off">
+    </section>
+
+    <details>
+      <summary>¿Cómo se calcula la confianza?</summary>
+      <p><b>OpenAerialMap</b>: imágenes de dron con licencia CC-BY donde una máquina mide
+        cientos de píxeles. Se detecta por color (tono amarillo saturado), tamaño (4–120 m²),
+        forma compacta y contraste con el entorno.</p>
+      <p><b>Sentinel-2</b>: a 10 m por píxel una retroexcavadora ocupa un tercio de píxel.
+        Solo se marca una anomalía espectral amarilla dentro de suelo desnudo, fuera de zonas
+        urbanas y nubes. Siempre es confianza <i>baja</i>.</p>
+    </details>
+    <p class="meta" id="meta"></p>
+    <p class="meta"><a id="repo" href="https://github.com/">Código y metodología</a> ·
+      <a href="data/oam.geojson">oam.geojson</a> · <a href="data/s2.geojson">s2.geojson</a></p>
+  </aside>
+  <main id="map"></main>
+
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" crossorigin=""></script>
+  <script src="https://unpkg.com/leaflet.markercluster@1.5.3/dist/leaflet.markercluster.js" crossorigin=""></script>
+  <script src="app.js"></script>
+</body>
+</html>
