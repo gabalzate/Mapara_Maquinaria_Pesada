@@ -56,6 +56,23 @@ def test_pale_dry_grass_is_ignored():
     assert detect_yellow_objects(img, PX) == []
 
 
+def test_sunlit_yellow_green_vegetation_is_ignored():
+    img = paint(scene(), 100, 100, 4, 10, (200, 215, 40))
+    assert detect_yellow_objects(img, PX) == []
+
+
+def test_yellow_blob_inside_yellowish_patch_is_ignored():
+    # a saturated spot embedded in a larger sunlit yellow-green canopy patch
+    img = paint(scene(), 60, 60, 20, 20, (170, 190, 60))
+    paint(img, 100, 100, 3, 8, YELLOW)
+    assert detect_yellow_objects(img, PX) == []
+
+
+def test_machine_next_to_green_vegetation_is_still_detected():
+    img = paint(scene(bg=(40, 90, 40)), 100, 100, 3, 8, YELLOW)
+    assert len(detect_yellow_objects(img, PX)) == 1
+
+
 def test_nodata_pixels_are_ignored():
     img = paint(scene(bg=(0, 0, 0)), 100, 100, 3, 8, YELLOW)
     mask = np.ones(img.shape[:2], dtype=bool)

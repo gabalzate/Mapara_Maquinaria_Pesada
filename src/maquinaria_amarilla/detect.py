@@ -11,12 +11,14 @@ from __future__ import annotations
 import numpy as np
 from scipy import ndimage
 
-HUE_MIN, HUE_MAX = 38.0, 66.0  # degrees
+HUE_MIN, HUE_MAX = 38.0, 56.0  # degrees; above ~56 sunlit vegetation dominates
 SAT_MIN = 0.5
 VAL_MIN = 0.45
 MIN_AREA_M2 = 4.0
 MAX_AREA_M2 = 120.0
 TYPICAL_AREA_M2 = (8.0, 60.0)  # excavators, bulldozers, dump trucks
+RING_M = 3.0  # context ring width around a blob
+RING_MAX_YELLOWISH = 0.35  # machines contrast with their surroundings
 
 
 def rgb_to_hsv(rgb: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
@@ -41,6 +43,12 @@ def yellow_mask(rgb: np.ndarray) -> np.ndarray:
     return (hue >= HUE_MIN) & (hue <= HUE_MAX) & (sat >= SAT_MIN) & (val >= VAL_MIN)
 
 
+def yellowish_mask(rgb: np.ndarray) -> np.ndarray:
+    """Broad yellow/yellow-green: sunlit canopy, dry grass, painted areas."""
+    hue, sat, _ = rgb_to_hsv(rgb)
+    return (hue >= 30.0) & (hue <= 80.0) & (sat >= 0.3)
+
+
 def detect_yellow_objects(
     rgb: np.ndarray,
     pixel_size_m: float,
@@ -63,6 +71,9 @@ def detect_yellow_objects(
         return []
 
     _, sat, _ = rgb_to_hsv(rgb)
+    broad = yellowish_mask(rgb)
+    ring_px = max(1, int(round(RING_M / pixel_size_m)))
+    h, w = mask.shape
     px_area = pixel_size_m ** 2
     out = []
     for idx, sl in enumerate(ndimage.find_objects(labels), start=1):
@@ -73,6 +84,14 @@ def detect_yellow_objects(
             continue
         fill = count / blob.size  # compact machines fill their bbox
         if fill < 0.35:
+            continue
+        r0, c0 = max(sl[0].start - ring_px, 0), max(sl[1].start - ring_px, 0)
+        r1, c1 = min(sl[0].stop + ring_px, h), min(sl[1].stop + ring_px, w)
+        own = labels[r0:r1, c0:c1] == idx
+        ring = ndimage.binary_dilation(own, iterations=ring_px) & ~own
+        if valid is not None:
+            ring &= valid[r0:r1, c0:c1]
+        if ring.any() and broad[r0:r1, c0:c1][ring].mean() > RING_MAX_YELLOWISH:
             continue
         rows, cols = np.nonzero(blob)
         sat_term = float(np.clip((sat[sl][blob].mean() - SAT_MIN) / (1 - SAT_MIN), 0, 1))
