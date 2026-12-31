@@ -113,8 +113,15 @@
     }
     return { save, idle };
   }
-  if (typeof module !== "undefined" && module.exports) module.exports = { createSaver };
-  else root.createSaver = createSaver;
+  // Keyboard shortcuts must not hijack native activation of links, buttons and fields.
+  const INTERACTIVE = new Set(["A", "BUTTON", "INPUT", "SELECT", "TEXTAREA"]);
+  function shortcutAllowed(ev) {
+    const t = ev.target || {};
+    if (ev.ctrlKey || ev.metaKey || ev.altKey) return false;
+    return !INTERACTIVE.has(String(t.tagName || "").toUpperCase()) && !t.isContentEditable;
+  }
+  if (typeof module !== "undefined" && module.exports) module.exports = { createSaver, shortcutAllowed };
+  else { root.createSaver = createSaver; root.shortcutAllowed = shortcutAllowed; }
 })(typeof window !== "undefined" ? window : this);
 </script>
 <script>
@@ -256,7 +263,7 @@ grid.addEventListener("click", ev => {
 });
 
 document.addEventListener("keydown", ev => {
-  if (ev.target.tagName === "SELECT" || ev.ctrlKey || ev.metaKey || ev.altKey) return;
+  if (!shortcutAllowed(ev)) return;
   const k = ev.key;
   if (k >= "1" && k <= "4") { setLabel(focus, CLASSES[Number(k) - 1]); }
   else if (k === "Enter") {

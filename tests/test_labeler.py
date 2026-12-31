@@ -268,6 +268,36 @@ def test_rapid_corrections_end_with_shown_label_exported_by_real_server(server, 
     assert json.loads(proc.stdout) == {"ok": True, "shown": "maquina", "exported": "maquina"}
 
 
+SHORTCUT_JS = """
+const { shortcutAllowed } = require(%s);
+const ev = (tag, extra) => Object.assign({target: {tagName: tag}}, extra || {});
+console.log(JSON.stringify({
+  link: shortcutAllowed(ev("A")), button: shortcutAllowed(ev("BUTTON")),
+  input: shortcutAllowed(ev("INPUT")), select: shortcutAllowed(ev("SELECT")),
+  textarea: shortcutAllowed(ev("TEXTAREA")), editable: shortcutAllowed({target: {tagName: "DIV", isContentEditable: true}}),
+  ctrl: shortcutAllowed(ev("DIV", {ctrlKey: true})), card: shortcutAllowed(ev("DIV")), body: shortcutAllowed(ev("BODY")),
+}));
+"""
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node not installed")
+def test_enter_on_export_link_or_buttons_never_saves_a_label(server, tmp_path):
+    # Shortcuts (Enter = accept pre-label, 1-4 = label) are ignored on interactive controls,
+    # so pressing Enter on "Exportar JSON" downloads instead of saving.
+    _, base, _ = server
+    html = (STATIC / "index.html").read_text()
+    js = html.split('<script id="saver">', 1)[1].split("</script>", 1)[0]
+    f = tmp_path / "shortcut.js"
+    f.write_text(js)
+    proc = subprocess.run(["node", "-e", SHORTCUT_JS % json.dumps(str(f))], capture_output=True, text=True, timeout=30)
+    assert proc.returncode == 0, proc.stderr
+    assert json.loads(proc.stdout) == {"link": False, "button": False, "input": False, "select": False,
+                                       "textarea": False, "editable": False, "ctrl": False,
+                                       "card": True, "body": True}
+    page = get(base + "/")[1].decode()
+    assert "if (!shortcutAllowed(ev)) return;" in page
+
+
 def test_path_traversal_returns_404(server):
     _, base, _ = server
     assert get(base + "/crops/../index.csv")[0] == 404
