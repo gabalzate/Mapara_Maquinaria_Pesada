@@ -19,6 +19,7 @@ from __future__ import annotations
 import argparse
 import copy
 import json
+import os
 import sys
 import time
 from collections import Counter, defaultdict
@@ -137,7 +138,39 @@ def classify_features(features: list[dict], classifier, extract, force: bool = F
             "confianza_changed": changed, "por_clase": dict(counts)}
 
 
-def run(path: Path = SOURCE, force: bool = False, classifier=None, extract=None) -> dict:
+KEYS = ("clase", "prob_clase", "modelo", "confianza")
+COMMIT_ATTEMPTS = 5
+
+
+def _fingerprint(f: dict) -> tuple:
+    """What must be unchanged for a computed result to still apply to this feature."""
+    p = f["properties"]
+    return (tuple(f["geometry"]["coordinates"]), p.get("item"), tuple(p.get(k) for k in KEYS))
+
+
+def _commit(path: Path, results: dict, snapshot: dict, before_commit=None) -> None:
+    """Version-checked write: merge on the current file and replace it only if nobody wrote
+    in between; otherwise redo the merge on the fresh data (bounded retries)."""
+    for _ in range(COMMIT_ATTEMPTS):
+        raw = path.read_bytes()
+        data = json.loads(raw)
+        for f in data["features"]:
+            pid = f["properties"].get("id")
+            if pid in results and _fingerprint(f) == snapshot[pid]:
+                f["properties"].update(results[pid])
+        tmp = path.with_name(path.name + ".classify.tmp")
+        write_collection(tmp, data["features"], data.get("metadata", {}))
+        if before_commit is not None:
+            before_commit()
+        if path.read_bytes() == raw:
+            os.replace(tmp, path)
+            return
+        tmp.unlink()
+    raise RuntimeError(f"{path} kept changing; classification not written (run classify again)")
+
+
+def run(path: Path = SOURCE, force: bool = False, classifier=None, extract=None,
+        before_commit=None) -> dict:
     """Classify `path` (oam.geojson) and write it back atomically, merging by id."""
     t0 = time.monotonic()
     path = Path(path)
@@ -154,21 +187,15 @@ def run(path: Path = SOURCE, force: bool = False, classifier=None, extract=None)
             return item_crops(item, feats, hrefs)
 
     stats = classify_features(features, classifier, extract, force=force)
-    keys = ("clase", "prob_clase", "modelo", "confianza")
-    results = {}
+    results, snapshot = {}, {}
     for old, f in zip(original, features):
-        new = {k: f["properties"].get(k) for k in keys}
-        if "clase" in f["properties"] and new != {k: old["properties"].get(k) for k in keys}:
+        new = {k: f["properties"].get(k) for k in KEYS}
+        if "clase" in f["properties"] and new != {k: old["properties"].get(k) for k in KEYS}:
             results[f["properties"]["id"]] = new
+            snapshot[f["properties"]["id"]] = _fingerprint(old)
     if results:
-        # Re-read: the weekly scan may have rewritten the file while we were classifying.
-        data = json.loads(path.read_text())
-        current = data["features"]
-        for f in current:
-            new = results.get(f["properties"].get("id"))
-            if new is not None:
-                f["properties"].update(new)
-        write_collection(path, current, data.get("metadata", {}))
+        # The weekly scan may rewrite the file while we classify: merge with a version check.
+        _commit(path, results, snapshot, before_commit)
     for pid, msg in stats["failed"]:
         print(f"{pid}: {msg}", file=sys.stderr)
     per = ", ".join(f"{k} {v}" for k, v in sorted(stats["por_clase"].items())) or "-"

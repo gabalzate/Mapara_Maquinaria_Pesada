@@ -197,6 +197,55 @@ def test_run_merges_into_file_rewritten_during_classification(tmp_path):
     assert a["clase"] == "maquina" and "clase" not in new
 
 
+def test_run_retries_when_file_changes_between_merge_and_commit(tmp_path):
+    """A writer landing after the re-read must not be lost: the merge is redone on fresh data."""
+    path = tmp_path / "oam.geojson"
+    write_fc(path, [feat("a")])
+    calls = []
+
+    def concurrent_writer():
+        calls.append(1)
+        if len(calls) == 1:
+            write_fc(path, [feat("a"), feat("late", "it9")], {"fuente": "OpenAerialMap", "v": 3})
+
+    classify.run(path, classifier=CLF, extract=stub_extractor({"a": 10}), before_commit=concurrent_writer)
+    data = json.loads(path.read_text())
+    assert len(calls) == 2 and data["metadata"]["v"] == 3
+    a, late = (f["properties"] for f in data["features"])
+    assert a["clase"] == "maquina" and late["id"] == "late" and "clase" not in late
+
+
+def test_run_does_not_overwrite_feature_changed_meanwhile(tmp_path):
+    """If the feature itself changed (moved / classified by another run), its new state wins."""
+    path = tmp_path / "oam.geojson"
+    write_fc(path, [feat("a")])
+    moved = feat("a", clase="bus", prob_clase=0.99, modelo="other")
+    moved["geometry"]["coordinates"] = [-75.5, 6.5]
+
+    def extract(item, feats):
+        write_fc(path, [moved])
+        yield from stub_extractor({"a": 10})(item, feats)
+
+    classify.run(path, classifier=CLF, extract=extract)
+    p = json.loads(path.read_text())["features"][0]["properties"]
+    assert (p["clase"], p["modelo"]) == ("bus", "other")
+
+
+def test_run_gives_up_on_persistent_conflict_without_clobbering(tmp_path):
+    path = tmp_path / "oam.geojson"
+    write_fc(path, [feat("a")])
+    n = []
+
+    def always_writes():
+        n.append(1)
+        write_fc(path, [feat("a")], {"fuente": "OpenAerialMap", "v": len(n)})
+
+    with pytest.raises(RuntimeError, match="kept changing"):
+        classify.run(path, classifier=CLF, extract=stub_extractor({"a": 10}), before_commit=always_writes)
+    data = json.loads(path.read_text())
+    assert data["metadata"]["v"] == len(n) and "clase" not in data["features"][0]["properties"]
+
+
 def test_cli_wires_classify_command(monkeypatch):
     import maquinaria_amarilla as pkg
 
