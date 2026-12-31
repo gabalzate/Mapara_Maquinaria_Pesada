@@ -67,7 +67,7 @@
       <option value="__none">Sin etiqueta previa</option>
     </select>
   </div>
-  <a href="/api/export" download="labels.json" style="color:var(--muted)">Exportar JSON</a>
+  <a id="export" href="/api/export" download="labels.json" style="color:var(--muted)">Exportar JSON</a>
   <span id="progress">0 de 0 revisados</span>
   <div id="help">
     <kbd>1</kbd> máquina · <kbd>2</kbd> bus · <kbd>3</kbd> camión · <kbd>4</kbd> otro ·
@@ -104,7 +104,9 @@
       chains[id] = (chains[id] || Promise.resolve()).then(run);
       return chains[id];
     }
-    return { save };
+    // Resolves once every queued save has settled (used before exporting).
+    function idle() { return Promise.all(Object.values(chains)); }
+    return { save, idle };
   }
   if (typeof module !== "undefined" && module.exports) module.exports = { createSaver };
   else root.createSaver = createSaver;
@@ -203,6 +205,15 @@ function columns() {
   return getComputedStyle(grid).gridTemplateColumns.split(" ").filter(Boolean).length || 1;
 }
 
+// Export only after pending saves settle, so the file matches what is shown.
+document.getElementById("export").addEventListener("click", async ev => {
+  if (ev.currentTarget.dataset.ready === "1") { delete ev.currentTarget.dataset.ready; return; }
+  ev.preventDefault();
+  const link = ev.currentTarget;
+  await saver.idle();
+  link.dataset.ready = "1";
+  link.click();
+});
 const saver = createSaver(async (id, label) => {
   const resp = await fetch("/api/label", {
     method: "POST",

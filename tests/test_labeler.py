@@ -163,6 +163,12 @@ def test_origin_must_match_request_host_and_file_unchanged(server):
     assert (tmp / "labels.json").read_bytes() == before
 
 
+def test_export_link_waits_for_pending_saves(server):
+    _, base, _ = server
+    page = get(base + "/")[1].decode()
+    assert 'id="export"' in page and "await saver.idle()" in page
+
+
 def test_page_loads_saver_and_posts_json(server):
     _, base, _ = server
     page = get(base + "/")[1].decode()
@@ -235,7 +241,9 @@ const saver = createSaver(async (id, label) => {
 (async () => {
   const item = {id: "c1", label: null, reviewed: false};
   saver.save(item, "bus");
-  const last = await saver.save(item, "maquina");
+  saver.save(item, "maquina");
+  await saver.idle();  // export initiated while the slow first save is still pending
+  const last = {ok: true};
   const exported = await (await fetch(base + "/api/export")).json();
   console.log(JSON.stringify({ok: last.ok, shown: item.label, exported: exported.c1.label}));
 })();
