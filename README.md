@@ -4,8 +4,70 @@ Open pipeline that searches **open satellite and aerial imagery of Colombia**, d
 **yellow and orange heavy machinery** (excavators, bulldozers, dump trucks) and publishes every
 detection, with its ID and confidence, on a static map served by **GitHub Pages**.
 
+**Live map:** https://gabalzate.github.io/Mapara_Maquinaria_Pesada/
+
 > Detections are automatic and unverified. A point means "visual signature compatible
-> with yellow machinery", never proof of illegal activity.
+> with yellow or orange machinery", never proof of illegal activity.
+
+## Architecture
+
+```mermaid
+flowchart LR
+  subgraph sources["Open sources (remote COG / STAC reads)"]
+    OAM["OpenAerialMap<br/>drone orthophotos ~5 cm, CC-BY"]
+    PC["Planetary Computer<br/>Sentinel-2 L2A 10 m + ESA WorldCover"]
+    GB["geoBoundaries<br/>Colombia boundary"]
+  end
+
+  subgraph pipeline["Python pipeline (uv)"]
+    CLI["CLI maquinaria-amarilla<br/>oam | s2"]
+    OAMPY["oam.py<br/>windowed COG reads at 0.2 m"]
+    DET["detect.py<br/>yellow/orange HSV + shape + contrast"]
+    S2PY["s2.py<br/>60 m bare-soil pass, 10 m blocks,<br/>re-signs SAS per tile"]
+    S2DET["s2_detect.py<br/>sub-pixel yellow anomaly"]
+    COMMON["common.py<br/>clip to Colombia, dedupe, thumbnails,<br/>atomic writes, versioned state"]
+  end
+
+  subgraph repo["GitHub repository"]
+    DATA[("docs/data/*.geojson<br/>docs/thumbs/*.jpg")]
+    STATE[("data/*_processed.json")]
+    SCAN[["scan.yml<br/>weekly: new OAM + 40 S2 tiles"]]
+    PAGES[["pages.yml<br/>deploy docs/"]]
+  end
+
+  SITE["Leaflet map on GitHub Pages<br/>filters: confidence, colour, source"]
+
+  OAM -- "COG windows over HTTP" --> OAMPY
+  PC -- "S2 bands, urban mask" --> S2PY
+  GB -- "country boundary" --> COMMON
+  CLI --> OAMPY
+  CLI --> S2PY
+  OAMPY --> DET
+  S2PY --> S2DET
+  OAMPY --> COMMON
+  S2PY --> COMMON
+  COMMON -- "detections" --> DATA
+  COMMON -- "processed items/tiles" --> STATE
+  SCAN -- "runs" --> CLI
+  SCAN -. "on success" .-> PAGES
+  PAGES -- "publishes" --> SITE
+  SITE -- "loads" --> DATA
+```
+
+Key design choices:
+
+- **No imagery is downloaded.** Both sources are Cloud-Optimized GeoTIFFs: the pipeline
+  reads only the windows and overview levels it needs over HTTP range requests and keeps
+  only detections and small thumbnails. The repository stays in the tens of MB while the
+  equivalent raw imagery would be hundreds of GB.
+- **Incremental and crash-safe.** Each image or tile is saved as soon as it is processed
+  (data first, then state, both written atomically), so an interrupted run resumes where it
+  stopped. The OpenAerialMap state records the detector version: changing the detector
+  (`DETECTOR_VERSION` in `detect.py`) triggers a full rescan.
+- **Signed URLs are refreshed per tile.** Planetary Computer SAS tokens expire after about
+  an hour, so every Sentinel-2 item is re-signed right before it is read.
+- **Static publishing.** The map is plain HTML + Leaflet reading the GeoJSON files; there is
+  no backend.
 
 ## How it works
 
@@ -93,10 +155,18 @@ Link to one detection with `?id=<id>`, e.g. `https://<user>.github.io/<repo>/?id
 
 ## Publishing on GitHub Pages
 
-1. Create a GitHub repository and push this branch.
+The map is published from `main` at https://gabalzate.github.io/Mapara_Maquinaria_Pesada/.
+To publish a fork:
+
+1. Push the repository to GitHub.
 2. Settings → Pages → Source: **GitHub Actions**.
-3. `.github/workflows/pages.yml` deploys `docs/` on pushes to `main` that change `docs/**`, after each successful scan, and on demand;
-   `.github/workflows/scan.yml` scans new imagery weekly (and on demand) and commits the data.
+3. `.github/workflows/pages.yml` deploys `docs/` on pushes to `main` that change `docs/**`,
+   after each successful scan, and on demand (Actions → "Deploy map to GitHub Pages" → Run).
+   The very first push of a new default branch may not trigger it; run it on demand once.
+4. `.github/workflows/scan.yml` runs every Monday at 06:00 UTC (and on demand): it scans new
+   OpenAerialMap imagery (40 min budget) and the next 40 Sentinel-2 tiles (260 min budget),
+   then commits the data with a rebase-and-retry push. A time-budget stop is accepted only if
+   progress was saved; results that cannot be pushed are kept as a run artifact for 30 days.
 
 ## Licences
 
