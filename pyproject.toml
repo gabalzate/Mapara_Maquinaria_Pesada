@@ -37,3 +37,6 @@ train = [
     "onnxslim>=0.1.101",
     "ultralytics>=8.4.268",
 ]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
