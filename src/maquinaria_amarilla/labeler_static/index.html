@@ -85,10 +85,12 @@
     const chains = {};    // id -> promise of the last queued save
     const confirmed = {}; // id -> last server-confirmed {label, reviewed}
     const latest = {};    // id -> sequence number of the newest selection
+    let queued = 0;       // total saves ever queued (detects saves added while idling)
     function save(item, label) {
       const id = item.id;
       if (!(id in confirmed)) confirmed[id] = { label: item.label, reviewed: item.reviewed };
       const seq = (latest[id] = (latest[id] || 0) + 1);
+      queued += 1;
       item.label = label;
       item.reviewed = true;
       const run = () => Promise.resolve()
@@ -104,8 +106,11 @@
       chains[id] = (chains[id] || Promise.resolve()).then(run);
       return chains[id];
     }
-    // Resolves once every queued save has settled (used before exporting).
-    function idle() { return Promise.all(Object.values(chains)); }
+    // Resolves once every queued save has settled, including saves queued while waiting.
+    async function idle() {
+      let seen;
+      do { seen = queued; await Promise.all(Object.values(chains)); } while (seen !== queued);
+    }
     return { save, idle };
   }
   if (typeof module !== "undefined" && module.exports) module.exports = { createSaver };

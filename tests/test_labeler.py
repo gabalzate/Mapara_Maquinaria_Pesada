@@ -241,10 +241,15 @@ const saver = createSaver(async (id, label) => {
 (async () => {
   const item = {id: "c1", label: null, reviewed: false};
   saver.save(item, "bus");
-  saver.save(item, "maquina");
-  await saver.idle();  // export initiated while the slow first save is still pending
-  const last = {ok: true};
-  const exported = await (await fetch(base + "/api/export")).json();
+  const second = saver.save(item, "camion");
+  // Export starts while the slow first save is pending; a newer correction arrives mid-wait.
+  const waiting = saver.idle();
+  await sleep(50);
+  const lastPromise = saver.save(item, "maquina");
+  await waiting;
+  const exported = await (await fetch(base + "/api/export")).json();  // export right after idle
+  const last = await lastPromise;
+  if (!(await second).ok) throw new Error("second save failed");
   console.log(JSON.stringify({ok: last.ok, shown: item.label, exported: exported.c1.label}));
 })();
 """
