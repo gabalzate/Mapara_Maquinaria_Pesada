@@ -29,3 +29,6 @@ build-backend = "uv_build"
 dev = [
     "pytest>=9.2.0",
 ]
+train = [
+    "ultralytics>=8.4.268",
+]
