@@ -1,13 +1,18 @@
 """External detection datasets -> square classification crops (maquina / camion / otro).
 
-Usage: ``uv run python -m maquinaria_amarilla.datasets apoce``
+Usage:
+    ``uv run python -m maquinaria_amarilla.datasets apoce [--no-download]``
+    ``uv run python -m maquinaria_amarilla.datasets visdrone [--max-otro 1500] [--no-download]``
 """
 
 from __future__ import annotations
 
 import json
+import random
 import re
 import sys
+import time
+import zipfile
 from collections import Counter, defaultdict
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -221,13 +226,261 @@ def print_summary(summary: dict) -> None:
         print(f"  {cls:8s} " + " ".join(f"{k}={v}" for k, v in c.items()))
 
 
+# --------------------------------------------------------------------------- VisDrone
+
+VISDRONE_URL = ("https://huggingface.co/datasets/silveroupti/VisDrone/resolve/main/"
+                "VisDrone_Dataset.zip")
+VISDRONE_LICENCE = ("CC BY-NC-SA 3.0 (official VisDrone licence, AISKYEYE / Tianjin University); "
+                    "the Hugging Face mirror silveroupti/VisDrone labels itself cc-by-4.0, "
+                    "which it cannot grant: the original NC-SA terms apply")
+VISDRONE_MIN_BOX = 24
+VISDRONE_MAX_OTRO = 1500
+VISDRONE_SEED = 0
+# Dataset folder suffix -> output split (test-challenge has no labels).
+VISDRONE_SPLITS = {"train": "train", "val": "val", "test-dev": "test"}
+# Official VisDrone-DET categories (annotations/*.txt).
+_VISDRONE_DET = {9: "bus", 6: "camion", 4: "otro", 5: "otro"}
+# YOLO conversion used by the mirror (labels/*.txt): category - 1, ignored regions dropped.
+_VISDRONE_YOLO = {cat - 1: cls for cat, cls in _VISDRONE_DET.items()}
+
+
+def parse_visdrone_line(line: str, min_box: int = VISDRONE_MIN_BOX
+                        ) -> tuple[str, tuple[int, int, int, int]] | None:
+    """Official VisDrone-DET line -> (class, (x, y, w, h)) or None when filtered out.
+
+    Format: ``bbox_left,bbox_top,bbox_width,bbox_height,score,object_category,truncation,occlusion``.
+    Skips ignored regions (score 0), unmapped categories, truncation >= 2, occlusion >= 2
+    and boxes whose longest side is under ``min_box`` px.
+    """
+    fields = [f for f in line.strip().split(",") if f.strip()]
+    if len(fields) < 8:
+        return None
+    x, y, w, h, score, cat, trunc, occ = (int(f) for f in fields[:8])
+    cls = _VISDRONE_DET.get(cat)
+    if cls is None or score == 0 or trunc >= 2 or occ >= 2 or max(w, h) < min_box:
+        return None
+    return cls, (x, y, w, h)
+
+
+def parse_yolo_line(line: str, img_w: int, img_h: int, min_box: int = VISDRONE_MIN_BOX
+                    ) -> tuple[str, tuple[float, float, float, float]] | None:
+    """Mirror YOLO line ``cls cx cy w h`` (normalised) -> (class, (x, y, w, h) in px) or None.
+
+    The YOLO conversion carries no score/truncation/occlusion, so only the class and size
+    filters can be applied.
+    """
+    fields = line.split()
+    if len(fields) < 5:
+        return None
+    cls = _VISDRONE_YOLO.get(int(fields[0]))
+    if cls is None:
+        return None
+    cx, cy, bw, bh = (float(f) for f in fields[1:5])
+    w, h = bw * img_w, bh * img_h
+    if max(w, h) < min_box - 1e-6:
+        return None
+    return cls, (cx * img_w - w / 2, cy * img_h - h / 2, w, h)
+
+
+def cap_otro(records: list[dict], max_otro: int, seed: int = VISDRONE_SEED) -> list[dict]:
+    """Keep every non-otro record and a deterministic sample of at most max_otro otro ones."""
+    def key(r: dict):
+        return r["split"], r["stem"], r["n"]
+
+    others = [r for r in records if r["cls"] != "otro"]
+    otro = sorted((r for r in records if r["cls"] == "otro"), key=key)
+    if len(otro) > max_otro:
+        otro = random.Random(seed).sample(otro, max_otro)
+    return sorted(others + otro, key=key)
+
+
+def _download_resumable(url: str, dest: Path) -> None:
+    """Stream url to dest via dest.part, resuming a partial download with an HTTP Range."""
+    if dest.exists():
+        return
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    tmp = dest.with_suffix(dest.suffix + ".part")
+    total = int(requests.head(url, allow_redirects=True, timeout=60).headers["content-length"])
+    done = tmp.stat().st_size if tmp.exists() else 0
+    if done < total:
+        print(f"downloading {url}\n  {done / 1e9:.2f}/{total / 1e9:.2f} GB already on disk")
+        headers = {"Range": f"bytes={done}-"} if done else {}
+        with requests.get(url, headers=headers, timeout=120, stream=True) as resp:
+            resp.raise_for_status()
+            mode = "ab" if done and resp.status_code == 206 else "wb"
+            with tmp.open(mode) as fh:
+                for chunk in resp.iter_content(1 << 22):
+                    fh.write(chunk)
+    if tmp.stat().st_size != total:
+        raise RuntimeError(f"incomplete download {tmp}: {tmp.stat().st_size} != {total} bytes")
+    tmp.replace(dest)
+
+
+def _extract(zip_path: Path, raw: Path) -> None:
+    marker = raw / ".extracted"
+    if marker.exists():
+        return
+    print(f"extracting {zip_path}")
+    with zipfile.ZipFile(zip_path) as zf:
+        members = [m for m in zf.namelist()
+                   if not m.startswith("__MACOSX/") and not m.endswith(".DS_Store")]
+        zf.extractall(raw, members)
+    marker.write_text(zip_path.name + "\n")
+
+
+def download_visdrone(raw: Path) -> None:
+    zip_path = raw / "VisDrone_Dataset.zip"
+    _download_resumable(VISDRONE_URL, zip_path)
+    _extract(zip_path, raw)
+
+
+def _visdrone_split_dirs(raw: Path) -> dict[str, Path]:
+    dirs = {}
+    for suffix, split in VISDRONE_SPLITS.items():
+        found = sorted(raw.glob(f"**/VisDrone2019-DET-{suffix}"))
+        if found:
+            dirs[split] = found[0]
+    return dirs
+
+
+def _find_image(images: Path, stem: str) -> Path | None:
+    for ext in (".jpg", ".png", ".jpeg"):
+        if (images / f"{stem}{ext}").exists():
+            return images / f"{stem}{ext}"
+    return None
+
+
+def _visdrone_records(split: str, folder: Path) -> tuple[list[dict], str]:
+    """All boxes passing the filters in one split folder, and the annotation format used."""
+    records = []
+    images = folder / "images"
+    if (folder / "annotations").is_dir():
+        fmt, labels = "visdrone-det", folder / "annotations"
+    else:
+        fmt, labels = "yolo", folder / "labels"
+    for txt in sorted(labels.glob("*.txt")):
+        img_path = _find_image(images, txt.stem)
+        if img_path is None:
+            continue
+        lines = txt.read_text().splitlines()
+        if fmt == "yolo":
+            with Image.open(img_path) as img:
+                size = img.size
+            parsed = [parse_yolo_line(line, *size) for line in lines]
+        else:
+            parsed = [parse_visdrone_line(line) for line in lines]
+        for n, item in enumerate(parsed):
+            if item is not None:
+                records.append({"split": split, "stem": txt.stem, "n": n, "cls": item[0],
+                                "box": item[1], "image": str(img_path)})
+    return records, fmt
+
+
+def _crop_image(job: tuple[str, list[dict]], out: Path) -> int:
+    image, recs = job
+    with Image.open(image) as img:
+        img.load()
+        for r in recs:
+            sq = square_box(*r["box"], img.width, img.height, SCALE)
+            dest = out / r["cls"] / f"{r['split']}_{r['stem']}_{r['n']}.jpg"
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            crop_square(img, sq).save(dest, "JPEG", quality=JPEG_QUALITY)
+    return len(recs)
+
+
+def build_visdrone(raw: Path | None = None, out: Path | None = None, download: bool = True,
+                   max_otro: int = VISDRONE_MAX_OTRO) -> dict:
+    raw = raw or TRAINING / "raw" / "visdrone"
+    out = out or TRAINING / "visdrone_crops"
+    if download:
+        download_visdrone(raw)
+    dirs = _visdrone_split_dirs(raw)
+    if not dirs:
+        raise FileNotFoundError(f"no VisDrone2019-DET-* folders under {raw}")
+
+    records: list[dict] = []
+    formats = {}
+    for split, folder in dirs.items():
+        recs, formats[split] = _visdrone_records(split, folder)
+        records.extend(recs)
+    candidates = Counter(r["cls"] for r in records)
+    records = cap_otro(records, max_otro)
+
+    by_image: dict[str, list[dict]] = defaultdict(list)
+    for r in records:
+        by_image[r["image"]].append(r)
+    with ThreadPoolExecutor(8) as pool:
+        done = 0
+        for i, n in enumerate(pool.map(lambda job: _crop_image(job, out), by_image.items()), 1):
+            done += n
+            if i % 1000 == 0:
+                print(f"  {i}/{len(by_image)} images, {done} crops")
+
+    counts: dict[str, Counter] = defaultdict(Counter)
+    for r in records:
+        counts[r["cls"]][r["split"]] += 1
+    splits = list(VISDRONE_SPLITS.values())
+    summary = {
+        "source": VISDRONE_URL,
+        "licence": VISDRONE_LICENCE,
+        "annotation_format": formats,
+        "mapping": {"bus": "bus", "truck": "camion", "car": "otro", "van": "otro",
+                    "other categories": None},
+        "filters": {
+            "min_box_px": VISDRONE_MIN_BOX,
+            "max_otro": max_otro,
+            "otro_seed": VISDRONE_SEED,
+            "skip_score_0": True,
+            "skip_truncation_ge": 2,
+            "skip_occlusion_ge": 2,
+            "note": ("score/truncation/occlusion filters apply only to official VisDrone-DET "
+                     "annotations; the YOLO-format mirror has no such fields (its conversion "
+                     "already dropped ignored regions)"),
+        },
+        "crop": {"scale": SCALE, "size": CROP_SIZE, "jpeg_quality": JPEG_QUALITY},
+        "candidates_before_cap": dict(sorted(candidates.items())),
+        "counts": {cls: {s: counts[cls][s] for s in splits} | {"total": sum(counts[cls].values())}
+                   for cls in ("bus", "camion", "otro")},
+    }
+    out.mkdir(parents=True, exist_ok=True)
+    (out / "summary.json").write_text(json.dumps(summary, indent=2, ensure_ascii=False) + "\n")
+    return summary
+
+
+def print_visdrone_summary(summary: dict) -> None:
+    print(f"licence: {summary['licence']}\nsource: {summary['source']}")
+    print(f"annotation format: {summary['annotation_format']}")
+    print(f"candidates before otro cap: {summary['candidates_before_cap']}")
+    print("\ncounts:")
+    for cls, c in summary["counts"].items():
+        print(f"  {cls:8s} " + " ".join(f"{k}={v}" for k, v in c.items()))
+
+
+USAGE = ("usage: python -m maquinaria_amarilla.datasets apoce [--no-download]\n"
+         "       python -m maquinaria_amarilla.datasets visdrone [--max-otro N] [--no-download]")
+
+
 def main(argv: list[str] | None = None) -> int:
     argv = sys.argv[1:] if argv is None else argv
-    if argv[:1] != ["apoce"]:
-        print("usage: python -m maquinaria_amarilla.datasets apoce [--no-download]")
-        return 2
-    print_summary(build_apoce(download="--no-download" not in argv))
-    return 0
+    if argv[:1] == ["apoce"]:
+        print_summary(build_apoce(download="--no-download" not in argv))
+        return 0
+    if argv[:1] == ["visdrone"]:
+        max_otro = VISDRONE_MAX_OTRO
+        if "--max-otro" in argv:
+            i = argv.index("--max-otro")
+            try:
+                max_otro = int(argv[i + 1])
+            except (IndexError, ValueError):
+                print(USAGE)
+                return 2
+        start = time.monotonic()
+        print_visdrone_summary(build_visdrone(download="--no-download" not in argv,
+                                              max_otro=max_otro))
+        print(f"\nelapsed: {time.monotonic() - start:.0f} s")
+        return 0
+    print(USAGE)
+    return 2
 
 
 if __name__ == "__main__":
