@@ -219,12 +219,16 @@ function columns() {
 
 // Export only after pending saves settle, so the file matches what is shown.
 document.getElementById("export").addEventListener("click", async ev => {
-  if (ev.currentTarget.dataset.ready === "1") { delete ev.currentTarget.dataset.ready; return; }
   ev.preventDefault();
-  const link = ev.currentTarget;
   await saver.idle();
-  link.dataset.ready = "1";
-  link.click();
+  // Download from a fresh link in a later task: re-clicking the same element while its
+  // keyboard-triggered activation is still in progress is ignored by the browser.
+  setTimeout(() => {
+    const a = Object.assign(document.createElement("a"), { href: "/api/export", download: "labels.json" });
+    document.body.append(a);
+    a.click();
+    a.remove();
+  }, 0);
 });
 const saver = createSaver(async (id, label) => {
   const resp = await fetch("/api/label", {

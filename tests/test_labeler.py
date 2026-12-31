@@ -1,5 +1,6 @@
 import json
 import shutil
+from pathlib import Path
 import subprocess
 import threading
 import urllib.error
@@ -296,6 +297,35 @@ def test_enter_on_export_link_or_buttons_never_saves_a_label(server, tmp_path):
                                        "card": True, "body": True}
     page = get(base + "/")[1].decode()
     assert "if (!shortcutAllowed(ev)) return;" in page
+
+
+def test_browser_enter_on_export_downloads_without_saving(server):
+    # Real keyboard activation in a browser (skipped when Playwright/Chromium is unavailable).
+    pw = pytest.importorskip("playwright.sync_api")
+    _, base, tmp = server
+    with pw.sync_playwright() as p:
+        try:
+            browser = p.chromium.launch()
+        except Exception as exc:  # browser binaries not installed
+            pytest.skip(f"chromium unavailable: {exc}")
+        try:
+            page = browser.new_page(accept_downloads=True)
+            page.goto(base + "/")
+            page.wait_for_selector("#export")
+            page.wait_for_function("document.querySelectorAll('img').length > 0")
+            page.focus("#export")
+            with page.expect_download() as download:
+                page.keyboard.press("Enter")
+            assert json.loads(Path(download.value.path()).read_text()) == {}
+            assert not (tmp / "labels.json").exists()  # Enter on the link saved nothing
+            # Outside interactive controls, Enter still accepts the focused crop's pre-label.
+            page.evaluate("document.activeElement && document.activeElement.blur()")
+            page.keyboard.press("Enter")
+            page.wait_for_function(
+                "fetch('/api/export').then(r => r.json()).then(d => d.c1 && d.c1.label === 'bus')")
+            assert json.loads((tmp / "labels.json").read_text())["c1"]["label"] == "bus"
+        finally:
+            browser.close()
 
 
 def test_path_traversal_returns_404(server):
