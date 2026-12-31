@@ -1,0 +1,29 @@
+# Feature: clasificador-maquinaria
+
+Train a YOLO classifier that decides whether a colour-detected candidate is heavy machinery
+or a false positive (bus, truck, painted surface), and use it to filter the published map.
+
+## Specs
+
+- S1: "Modelo entrenado (YOLO)" — chosen to reduce false positives "(buses, camiones, superficies pintadas)".
+- S2: Datasets: "También no comerciales (NC)" — permissive and non-commercial open datasets (APOCE, Excavators, xView, AIDCON, MOCS) may be used; the model inherits the most restrictive licence.
+- S3: Labelling: "Yo pre-etiqueto, tú revisas" — the agent pre-labels Colombian candidate crops (máquina / bus / camión / otro) and the user reviews them in a page with one click per crop.
+- S4: Library/licence: "la forma que sea más rápido y gratis" — Ultralytics YOLO-cls (fastest), repository relicensed from MIT to AGPL-3.0.
+
+## Tasks
+
+- T1 (S3) Extract high-resolution candidate crops from OAM sources into a labelling set — inline — commit: pending
+- T2 (S3) Agent pre-labels the crops visually — inline — commit: pending
+- T3 (S3) Local review page (one click/key per crop, exports labels JSON) — inline — commit: pending
+- T4 (S2) External datasets → classification crops (APOCE first; xView/AIDCON need user registration) — inline — commit: pending
+- T5 (S1, S4) Train YOLO-cls on GPU, evaluate on held-out Colombian crops — inline — commit: pending
+- T6 (S1) Integrate classifier in the OAM pipeline and map (class, probability, filter) — inline — commit: pending
+- T7 (S2, S4) Relicense to AGPL-3.0, model licence notes, README — inline — commit: pending
+
+## Log
+
+- L1: Context: review of 208 OAM detections showed most yellow hits are buses, school buses, yellow trucks and painted slabs; only one orange hit (not machinery); duplicates across overlapping images. User asked: "¿Cómo quieres reducir los falsos positivos (buses, camiones, superficies pintadas)?" → "Modelo entrenado (YOLO)".
+- L2: "¿Qué datasets usamos para entrenar el modelo?" → "También no comerciales (NC)". "¿Quién etiqueta nuestros recortes de Colombia (máquina / bus / camión / otro)?" → "Yo pre-etiqueto, tú revisas".
+- L3: "Ultralytics YOLO es AGPL-3.0. ¿Cómo seguimos?" → "la forma que sea más rápido y gratis". Decision: Ultralytics YOLO-cls + AGPL-3.0 (one-command training vs writing a torchvision loop). Hardware: RTX 2070 8 GB, 16 cores, 13 GB RAM.
+- L4: Dataset access: APOCE public on Hugging Face (gatilin/rf100-vl); xView requires registration at xviewdataset.org; AIDCON by request; MOCS link not found yet.
+- L5: Design: classify crops proposed by the existing colour detector (two-stage) instead of full-image detection: one-click labels, small model, reuses the working candidate generator.
