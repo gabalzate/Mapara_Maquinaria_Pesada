@@ -12,6 +12,13 @@ label b { margin-left: auto; font-weight: 600; color: #555; }
 .dot.alta, .m-alta { background: #d7191c; }
 .dot.media, .m-media { background: #fdae61; }
 .dot.baja, .m-baja { background: #ffe94d; }
+.dot.off { background: #bbb; width: 9px; height: 9px; }
+.dot.none { background: #fff; }
+.hint { color: #555; font-size: 12px; margin: 0 0 6px; }
+.clases { list-style: none; margin: 0 0 6px; padding: 0; }
+.clases li { display: flex; align-items: center; gap: 6px; padding: 1px 0; }
+.clases li b { margin-left: auto; font-weight: 600; color: #555; }
+details ol { padding-left: 20px; }
 #search { width: 100%; padding: 6px 8px; border: 1px solid #ccc; border-radius: 6px; }
 details { margin-top: 16px; }
 summary { cursor: pointer; font-weight: 600; }

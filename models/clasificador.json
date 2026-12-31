@@ -1,0 +1,17 @@
+{
+  "classes": [
+    "bus",
+    "camion",
+    "maquina",
+    "otro"
+  ],
+  "imgsz": 224,
+  "modelo": "yolo11n-cls_e30_s0_vis",
+  "source_run": "training/runs/yolo11n-cls_e30_s0_vis",
+  "weights": "training/runs/yolo11n-cls_e30_s0_vis/weights/best.pt",
+  "date": "2026-12-30",
+  "opset": 17,
+  "input": "1x3x224x224 float32 RGB 0-1",
+  "softmax_in_graph": true,
+  "licence": "Model weights: CC BY-NC-SA (trained on xView-free data incl. VisDrone CC BY-NC-SA 3.0, APOCE MIT, OpenAerialMap CC-BY 4.0); trained with Ultralytics (AGPL-3.0)"
+}

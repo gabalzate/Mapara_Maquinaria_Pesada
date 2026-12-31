@@ -37,6 +37,20 @@
     </section>
 
     <section>
+      <h2>Clasificación</h2>
+      <p class="hint">Un modelo revisa cada candidato de OpenAerialMap. Por defecto solo se muestran los
+        clasificados como máquina y los de Sentinel-2 (sin clasificar).</p>
+      <ul class="clases">
+        <li><span class="dot alta"></span> Máquina <b id="n-maquina">0</b></li>
+        <li><span class="dot off"></span> Bus <b id="n-bus">0</b></li>
+        <li><span class="dot off"></span> Camión <b id="n-camion">0</b></li>
+        <li><span class="dot off"></span> Otro <b id="n-otro">0</b></li>
+        <li><span class="dot none"></span> Sin clasificar <b id="n-sin-clase">0</b></li>
+      </ul>
+      <label><input type="checkbox" id="show-discarded"> Mostrar descartados por el modelo (bus, camión, otro)</label>
+    </section>
+
+    <section>
       <h2>Buscar por ID</h2>
       <input id="search" type="search" placeholder="p. ej. oam-1a876ff2-000" autocomplete="off">
     </section>
@@ -44,9 +58,17 @@
     <details>
       <summary>¿Cómo se calcula la confianza?</summary>
       <p><b>OpenAerialMap</b>: imágenes de dron con licencia CC-BY donde una máquina mide
-        cientos de píxeles. Se detecta por color (amarillo saturado, o naranja muy saturado y brillante para no
-        confundirlo con la tierra), tamaño (4–120 m²),
-        forma compacta y contraste con el entorno.</p>
+        cientos de píxeles. Se calcula en dos etapas:</p>
+      <ol>
+        <li><b>Candidato por color</b>: amarillo saturado, o naranja muy saturado y brillante para no
+          confundirlo con la tierra, con tamaño de 4–120 m², forma compacta y contraste con el entorno.</li>
+        <li><b>Clasificador</b>: un modelo YOLO entrenado con imágenes aéreas abiertas mira un recorte de
+          32 × 32 m alrededor de cada candidato y lo clasifica como máquina, bus, camión u otro (p. ej.
+          superficies pintadas). Si es máquina, la confianza sale de la probabilidad del modelo
+          (≥ 0,9 alta, ≥ 0,6 media, si no baja); los descartados se ocultan por defecto.</li>
+      </ol>
+      <p><b>Limitación</b>: el clasificador fue evaluado con pocas máquinas colombianas; puede omitir
+        maquinaria real. Active «Mostrar descartados» para revisarlos.</p>
       <p><b>Sentinel-2</b>: a 10 m por píxel una retroexcavadora ocupa un tercio de píxel.
         Solo se marca una anomalía espectral amarilla dentro de suelo desnudo, fuera de zonas
         urbanas y nubes. Siempre es confianza <i>baja</i>. El naranja no se busca aquí: a esa resolución es

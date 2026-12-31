@@ -9,6 +9,7 @@ authors = [
 requires-python = ">=3.12"
 dependencies = [
     "numpy>=2.6.0",
+    "onnxruntime>=1.32.0",
     "pillow>=13.0.0",
     "planetary-computer>=1.0.0",
     "pystac-client>=0.9.1",
@@ -30,5 +31,7 @@ dev = [
     "pytest>=9.2.0",
 ]
 train = [
+    "onnx>=1.24.0",
+    "onnxslim>=0.1.101",
     "ultralytics>=8.4.268",
 ]

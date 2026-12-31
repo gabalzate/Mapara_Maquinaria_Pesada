@@ -104,6 +104,27 @@ def item_href(item: str, cache: dict) -> str:
     return cache[item]
 
 
+def feature_crop(ds, f: dict) -> np.ndarray:
+    """224 x 224 px RGB uint8 crop covering 32 m x 32 m around a point feature of open COG `ds`."""
+    lon, lat = f["geometry"]["coordinates"][:2]
+    return read_crop(ds, lon, lat)
+
+
+def item_crops(item: str, feats: list[dict], hrefs: dict | None = None):
+    """Open OAM item `item`'s COG once and yield (feature, crop) for each of `feats`.
+
+    A per-feature failure yields (feature, exception) and continues; failing to
+    resolve or open the COG raises for the whole item.
+    """
+    href = item_href(item, {} if hrefs is None else hrefs)
+    with rasterio.Env(**GDAL_ENV), rasterio.open(href) as ds:
+        for f in feats:
+            try:
+                yield f, feature_crop(ds, f)
+            except Exception as e:  # noqa: BLE001
+                yield f, e
+
+
 def row_for(f: dict) -> dict:
     p = f["properties"]
     lon, lat = f["geometry"]["coordinates"][:2]
@@ -125,20 +146,21 @@ def main(argv: list[str] | None = None) -> None:
             by_item[f["properties"]["item"]].append(f)
     hrefs: dict[str, str] = {}
     for item, feats in by_item.items():
+        handled = 0
         try:
-            href = item_href(item, hrefs)
-            with rasterio.Env(**GDAL_ENV), rasterio.open(href) as ds:
-                for f in feats:
-                    pid = f["properties"]["id"]
-                    try:
-                        lon, lat = f["geometry"]["coordinates"][:2]
-                        Image.fromarray(read_crop(ds, lon, lat)).save(OUT_DIR / f"{pid}.jpg", quality=90)
-                        written += 1
-                    except Exception as e:  # noqa: BLE001
-                        failed += 1
-                        print(f"{pid} ({item}): {e}", file=sys.stderr)
+            for f, crop in item_crops(item, feats, hrefs):
+                handled += 1
+                pid = f["properties"]["id"]
+                try:
+                    if isinstance(crop, Exception):
+                        raise crop
+                    Image.fromarray(crop).save(OUT_DIR / f"{pid}.jpg", quality=90)
+                    written += 1
+                except Exception as e:  # noqa: BLE001
+                    failed += 1
+                    print(f"{pid} ({item}): {e}", file=sys.stderr)
         except Exception as e:  # noqa: BLE001
-            failed += len(feats)
+            failed += len(feats) - handled
             print(f"{item}: {e}", file=sys.stderr)
     with open(OUT_DIR / "index.csv", "w", newline="") as fh:
         w = csv.DictWriter(fh, fieldnames=FIELDS)

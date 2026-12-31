@@ -15,6 +15,13 @@ def main() -> None:
     s2.add_argument("--tiles", nargs="*", default=None, help="MGRS tiles, e.g. 18NVP 18NWP.")
     s2.add_argument("--max-tiles", type=int, default=None, help="Stop after N tiles.")
     s2.add_argument("--months", type=int, default=6, help="Look-back window for scenes.")
+    cls = sub.add_parser(
+        "classify",
+        help="Classify OpenAerialMap candidates (maquina/bus/camion/otro) with models/clasificador.onnx.",
+        description="Add clase, prob_clase and modelo to docs/data/oam.geojson features lacking clase; "
+        "machinery confianza comes from the classifier. Sentinel-2 detections are not classified.",
+    )
+    cls.add_argument("--force", action="store_true", help="Reclassify features that already have clase.")
     args = parser.parse_args()
 
     if args.cmd == "oam":
@@ -25,3 +32,7 @@ def main() -> None:
         from . import s2 as mod
 
         mod.run(tiles=args.tiles, max_tiles=args.max_tiles, months=args.months)
+    elif args.cmd == "classify":
+        from . import classify as mod
+
+        mod.run(force=args.force)
