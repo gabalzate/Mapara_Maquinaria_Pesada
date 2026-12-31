@@ -10,6 +10,7 @@ from __future__ import annotations
 import sys
 from datetime import datetime, timezone
 
+import numpy as np
 import rasterio
 import requests
 from rasterio.enums import Resampling
@@ -65,7 +66,22 @@ def search_items() -> list[dict]:
     return keep
 
 
-def scan_item(item: dict) -> list[dict]:
+def to_uint8(a: np.ndarray) -> np.ndarray:
+    """Normalise uint16 / float imagery to the 0-255 range the detector expects."""
+    if a.dtype == np.uint8:
+        return a
+    if np.issubdtype(a.dtype, np.integer):
+        if a.size and a.max() > 255:
+            return np.rint(a / 257.0).clip(0, 255).astype(np.uint8)
+        return a.clip(0, 255).astype(np.uint8)
+    a = np.nan_to_num(a.astype(np.float32))
+    if a.size and np.nanmax(a) <= 1.5:  # 0-1 reflectance
+        a = a * 255.0
+    return np.rint(a).clip(0, 255).astype(np.uint8)
+
+
+def scan_item(item: dict) -> list[dict] | None:
+    """Detections for one item, or None when it has no colour (single band)."""
     props = item["properties"]
     href = item["assets"]["visual"]["href"]
     gsd = float(props["gsd"])
@@ -75,6 +91,8 @@ def scan_item(item: dict) -> list[dict]:
     date = (props.get("datetime") or "")[:10]
     found = []
     with rasterio.Env(**GDAL_ENV), rasterio.open(href) as ds:
+        if ds.count < 3:  # greyscale (e.g. historical aerial photos): no colour to detect
+            return None
         step = int(TILE * dec)
         for row0 in range(0, ds.height, step):
             for col0 in range(0, ds.width, step):
@@ -82,6 +100,7 @@ def scan_item(item: dict) -> list[dict]:
                 shape = (max(1, int(win.height / dec)), max(1, int(win.width / dec)))
                 rgb = ds.read([1, 2, 3], window=win, out_shape=(3, *shape),
                               resampling=Resampling.average).transpose(1, 2, 0)
+                rgb = to_uint8(rgb)
                 valid = ds.read_masks(1, window=win, out_shape=shape) > 0
                 valid &= rgb.max(axis=-1) > 0
                 if not valid.any():
@@ -120,6 +139,11 @@ def scan_item(item: dict) -> list[dict]:
     return dedupe(features, radius_m=4)
 
 
+def publishable(features: list[dict]) -> list[dict]:
+    """Merge detections of the same object seen in overlapping images (8 m radius)."""
+    return dedupe(features, radius_m=8)
+
+
 def run(max_items: int | None = None) -> None:
     state, reset = load_state(STATE, DETECTOR_VERSION)
     features = [] if reset else load_collection(OUT)
@@ -135,10 +159,15 @@ def run(max_items: int | None = None) -> None:
         except Exception as exc:  # network or corrupt COG: skip, retry next run
             print(f"  [{i + 1}] {item['id']} failed: {exc}", file=sys.stderr)
             continue
+        if feats is None:
+            print(f"  [{i + 1}] {item['properties'].get('title')}: skipped (single band, no colour)",
+                  file=sys.stderr)
+            feats = []
+        else:
+            print(f"  [{i + 1}] {item['properties'].get('title')}: {len(feats)}", file=sys.stderr)
         features = [f for f in features if f["properties"]["item"] != item["id"]] + feats
         state[item["id"]] = len(feats)
-        print(f"  [{i + 1}] {item['properties'].get('title')}: {len(feats)}", file=sys.stderr)
-        write_collection(OUT, features, {
+        write_collection(OUT, publishable(features), {
             "fuente": "OpenAerialMap",
             "actualizado": datetime.now(timezone.utc).isoformat(timespec="seconds"),
             "imagenes_procesadas": len(state),
