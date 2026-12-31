@@ -14,7 +14,7 @@ or a false positive (bus, truck, painted surface), and use it to filter the publ
 
 - T1 (S3) Extract high-resolution candidate crops from OAM sources into a labelling set — inline — commit: pending
 - T2 (S3) Agent pre-labels the crops visually — inline — commit: pending
-- T3 (S3) Local review page (one click/key per crop, exports labels JSON) — inline — commit: pending
+- T3 (S3) Local review page (one click/key per crop, exports labels JSON) — worker myaxeqcq-4-9f9o — commit: 2105cef
 - T4 (S2) External datasets → classification crops (APOCE first; xView/AIDCON need user registration) — inline — commit: pending
 - T5 (S1, S4) Train YOLO-cls on GPU, evaluate on held-out Colombian crops — inline — commit: pending
 - T6 (S1) Integrate classifier in the OAM pipeline and map (class, probability, filter) — inline — commit: pending
@@ -27,3 +27,4 @@ or a false positive (bus, truck, painted surface), and use it to filter the publ
 - L3: "Ultralytics YOLO es AGPL-3.0. ¿Cómo seguimos?" → "la forma que sea más rápido y gratis". Decision: Ultralytics YOLO-cls + AGPL-3.0 (one-command training vs writing a torchvision loop). Hardware: RTX 2070 8 GB, 16 cores, 13 GB RAM.
 - L4: Dataset access: APOCE public on Hugging Face (gatilin/rf100-vl); xView requires registration at xviewdataset.org; AIDCON by request; MOCS link not found yet.
 - L5: Design: classify crops proposed by the existing colour detector (two-stage) instead of full-image detection: one-click labels, small model, reuses the working candidate generator.
+- L6: T3 done by worker (8 tests, suite 62 passed). Slice boundary: commits 4c814b8 (OAM greyscale/float/dedupe fix) and 2105cef (labeler) close the first review slice (~686 authored lines since main) before the classifier training work.
