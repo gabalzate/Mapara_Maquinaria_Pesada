@@ -35,7 +35,7 @@ jobs:
       # Progress is saved after every item/tile. A time budget hit (exit 124) is a
       # recoverable stop only if the state file changed (at least one unit saved);
       # a stalled run or any other failure fails the workflow.
-      # Budget: setup ~10 + OAM 40 + S2 260 leaves ~30 min to commit (job: 340).
+      # Budget: setup ~10 + OAM 40 + classify 15 + S2 245 leaves ~30 min to commit (job: 340).
       - name: OpenAerialMap (new items)
         run: |
           before=$(sha256sum data/oam_processed.json 2>/dev/null || true)
@@ -46,12 +46,18 @@ jobs:
                  echo "::warning::OAM time budget reached; partial progress kept"; }
         env:
           MAX_ITEMS: ${{ inputs.max_items }}
+      - name: Classify OAM candidates (ONNX model)
+        # Runs on whatever OAM data exists, even after a partial OAM step; only
+        # unclassified features are processed, so a failure is retried next week.
+        if: ${{ !cancelled() && steps.tests.outcome == 'success' }}
+        timeout-minutes: 15
+        run: uv run maquinaria-amarilla classify
       - name: Sentinel-2 (next tiles)
         # Independent of OAM: still runs when the OAM step failed (job stays failed).
         if: ${{ !cancelled() && steps.tests.outcome == 'success' }}
         run: |
           before=$(sha256sum data/s2_processed.json 2>/dev/null || true)
-          timeout --kill-after=2m 260m uv run maquinaria-amarilla s2 --max-tiles "${MAX_TILES:-40}" \
+          timeout --kill-after=2m 245m uv run maquinaria-amarilla s2 --max-tiles "${MAX_TILES:-40}" \
             || { rc=$?; [ "$rc" -eq 124 ] || exit "$rc"  # 137 (SIGKILL/OOM) is a failure
                  [ "$before" != "$(sha256sum data/s2_processed.json 2>/dev/null || true)" ] \
                    || { echo "::error::S2 timed out without saving any tile"; exit 1; }

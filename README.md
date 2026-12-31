@@ -240,7 +240,8 @@ To publish a fork:
    after each successful scan, and on demand (Actions → "Deploy map to GitHub Pages" → Run).
    The very first push of a new default branch may not trigger it; run it on demand once.
 4. `.github/workflows/scan.yml` runs every Monday at 06:00 UTC (and on demand): it scans new
-   OpenAerialMap imagery (40 min budget) and the next 40 Sentinel-2 tiles (260 min budget),
+   OpenAerialMap imagery (40 min budget), classifies the new OAM candidates (15 min) and scans
+   the next 40 Sentinel-2 tiles (245 min budget),
    then commits the data with a rebase-and-retry push. A time-budget stop is accepted only if
    progress was saved; results that cannot be pushed are kept as a run artifact for 30 days.
 

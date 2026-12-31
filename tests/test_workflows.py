@@ -21,7 +21,13 @@ def test_scan_commit_survives_missing_outputs_and_moved_main():  # S2
 
 def test_scan_steps_are_time_bounded_and_need_progress():  # S2
     t = (WF / "scan.yml").read_text()
-    assert "timeout --kill-after=2m 40m" in t and "timeout --kill-after=2m 260m" in t
+    assert "timeout --kill-after=2m 40m" in t and "timeout --kill-after=2m 245m" in t
     assert t.count("timed out without saving") == 2
     assert "continue-on-error" not in t
     assert "-eq 137" not in t.replace("# 137", "")
+
+
+def test_scan_classifies_new_oam_candidates_before_commit():  # T6
+    t = (WF / "scan.yml").read_text()
+    assert "uv run maquinaria-amarilla classify" in t
+    assert t.index("maquinaria-amarilla oam") < t.index("maquinaria-amarilla classify") < t.index("Commit data")
