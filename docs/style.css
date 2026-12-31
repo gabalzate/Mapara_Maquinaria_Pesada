@@ -23,11 +23,16 @@ details ol { padding-left: 20px; }
 details { margin-top: 16px; }
 summary { cursor: pointer; font-weight: 600; }
 .meta { color: #666; font-size: 12px; }
-.popup img { width: 220px; height: auto; display: block; margin: 6px 0; border-radius: 4px; }
-.popup table { border-collapse: collapse; font-size: 12px; }
+.popup { font-size: 12px; line-height: 1.35; }
+/* Space is reserved before the image loads (square crops), so Leaflet measures the
+   final size and the popup never grows past the viewport. */
+.popup img { display: block; width: var(--popup-img, min(180px, 22vh)); height: auto; aspect-ratio: 1 / 1; object-fit: cover; margin: 4px 0; border-radius: 4px; }
+.leaflet-popup-content { max-height: 65vh; overflow-y: auto; margin: 10px 12px; }
+.popup table { border-collapse: collapse; font-size: 11px; }
 .popup td { padding: 1px 6px 1px 0; vertical-align: top; }
 .popup td:first-child { color: #666; }
-.popup .lic { font-size: 11px; color: #777; }
+.popup .lic { font-size: 10px; color: #777; margin: 2px 0 0; }
+.popup p { margin: 4px 0; }
 .badge { padding: 1px 6px; border-radius: 8px; font-size: 11px; font-weight: 600; }
 .badge.alta { background: #d7191c; color: #fff; }
 .badge.media { background: #fdae61; }

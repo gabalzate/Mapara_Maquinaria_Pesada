@@ -23,6 +23,17 @@ const esri = L.tileLayer(
   { maxZoom: 19, attribution: "Imágenes de fondo © Esri, Maxar, Earthstar Geographics" });
 L.control.layers({ "Mapa": osm, "Satélite (solo fondo)": esri }).addTo(map);
 
+// Fit popups to the map area (on narrow screens the map is only part of the window):
+// image at most 30 % of the map height, content scrolls past the available height.
+function fitPopupToMap(e) {
+  const h = map.getSize().y;
+  document.documentElement.style.setProperty("--popup-img", `${Math.max(60, Math.min(180, Math.round(h * 0.3)))}px`);
+  const content = e.popup.getElement()?.querySelector(".leaflet-popup-content");
+  if (content) content.style.maxHeight = `${Math.max(120, h - 70)}px`;
+  e.popup.update();
+}
+map.on("popupopen", fitPopupToMap);
+
 const cluster = L.markerClusterGroup({ maxClusterRadius: 40, disableClusteringAtZoom: 15 }).addTo(map);
 let features = [];
 const markers = new Map();
@@ -55,7 +66,12 @@ function marker(f) {
     radius: off ? 4 : isS2 ? 5 : 8, weight: 1, color: off ? "#777" : "#000", fillOpacity: off ? 0.55 : 0.9,
     fillColor: off ? "#bbb" : COLORS[p.confianza] || "#999", dashArray: isS2 ? "2 2" : null,
   });
-  m.bindPopup(() => popup(p, lat, lon), { maxWidth: 260 });
+  // Compact popup; its height is bounded in CSS (.leaflet-popup-content, 65vh).
+  m.bindPopup(() => popup(p, lat, lon), {
+    maxWidth: 220,
+    minWidth: 180,
+    autoPanPadding: [16, 16],
+  });
   return m;
 }
 
