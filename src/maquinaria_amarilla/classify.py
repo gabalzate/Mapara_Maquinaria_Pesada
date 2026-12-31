@@ -210,6 +210,8 @@ def run(path: Path = SOURCE, force: bool = False, classifier=None, extract=None,
     t0 = time.monotonic()
     path = Path(path)
     classes_path = Path(classes_path) if classes_path is not None else path.with_name(CLASSES.name)
+    if classes_path.resolve() == path.resolve():
+        raise ValueError(f"classes_path must differ from the source GeoJSON: {path}")
     features = load_collection(path)
     if classifier is None:
         classifier = Classifier.load(MODEL)

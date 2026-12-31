@@ -321,3 +321,13 @@ def test_run_leaves_only_data_files_in_published_dir(tmp_path):
     classify.run(path, classifier=CLF, extract=stub_extractor({"a": 10}))
     assert sorted(p.name for p in tmp_path.iterdir()) == ["oam.geojson", "oam_clases.json"]
     assert tmp_path not in classify.lock_path(tmp_path / "oam_clases.json").parents
+
+
+def test_run_rejects_classes_path_equal_to_source_and_keeps_bytes(tmp_path):
+    path = tmp_path / "oam.geojson"
+    write_fc(path, [feat("a")])
+    before = path.read_bytes()
+    for alias in (path, tmp_path / "." / "oam.geojson"):
+        with pytest.raises(ValueError, match="must differ"):
+            classify.run(path, classifier=CLF, extract=stub_extractor({"a": 10}), classes_path=alias)
+    assert path.read_bytes() == before
