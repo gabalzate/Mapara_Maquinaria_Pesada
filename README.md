@@ -69,6 +69,82 @@ Key design choices:
 - **Static publishing.** The map is plain HTML + Leaflet reading the GeoJSON files; there is
   no backend.
 
+## Processing large imagery
+
+Satellite and drone imagery is heavy, yet the pipeline never downloads a full image. Three
+ideas make that possible: **read only what is needed, go from coarse to fine, and process in
+blocks**.
+
+### 1. Cloud-Optimized GeoTIFF (COG)
+
+A COG is not a monolithic picture. It contains:
+
+- **internal tiles** (e.g. 512 × 512 px), each compressed independently;
+- **overviews**: the same image at 1/2, 1/4, 1/8, 1/16 resolution, stored in the same file;
+- **an index** at the start saying at which byte each tile begins.
+
+`rasterio`/GDAL therefore asks the server only for the byte ranges it needs (HTTP Range
+requests), like opening a book through its index instead of reading it cover to cover.
+
+### 2. OpenAerialMap: read at the useful resolution
+
+A typical orthophoto is 14,633 × 16,085 px at 5 cm, about **700 MB** uncompressed. Seeing a
+3 × 10 m excavator only needs ~0.2 m/px, so the pipeline:
+
+- reads the precomputed **1/4 overview** (3,658 × 4,021 px, about **44 MB**);
+- walks it in **2048 × 2048 windows**: read one, detect, keep only the points and a 24 m
+  thumbnail, discard it. Only the current window is ever in memory.
+
+### 3. Sentinel-2: coarse to fine
+
+A tile covers 110 × 110 km: 10,980² px per band, about **1 GB** for the 4 bands used.
+
+1. **Coarse pass at 60 m** from the overviews (~20 MB): where is bare soil (low NDVI), with
+   no cloud or water and outside built-up areas. Most of Colombia is forest or crops, so most
+   of the tile is discarded here.
+2. **Fine pass at 10 m** only on the 512 × 512 blocks that contain candidates. If 10 % of
+   the tile is bare soil, roughly 10 % of the data is read.
+
+```mermaid
+sequenceDiagram
+  participant S2 as s2.py
+  participant STAC as Planetary Computer STAC
+  participant COG as COG in the cloud
+  participant DET as s2_detect.py
+  participant REPO as Repo (GeoJSON + state)
+  S2->>STAC: least-cloudy scene of the tile (6 months)
+  STAC-->>S2: band URLs + SAS token
+  S2->>STAC: re-sign URLs (fresh token)
+  S2->>COG: range request: overviews B04, B08, SCL (~20 MB of ~1 GB)
+  COG-->>S2: 60 m grid
+  S2->>S2: mask bare soil without cloud or city
+  loop only blocks with bare soil
+    S2->>COG: range request: 512² block at 10 m
+    COG-->>S2: B02, B03, B04, B08 of the block
+    S2->>DET: look for yellow anomalies
+    DET-->>S2: candidate points
+  end
+  S2->>REPO: write GeoJSON (atomic)
+  S2->>REPO: mark tile processed
+```
+
+### 4. What ends up on disk and in memory
+
+| Resource | Cost | Why |
+|---|---|---|
+| Disk | GeoJSON + ~7 KB thumbnails (tens of MB in total) | Raw pixels are processed in memory and discarded |
+| Memory | bounded by the window size (peak observed: 1.2 GB on a large orthophoto) | Never a full image in RAM |
+| Time | ~3 min per Sentinel-2 tile; seconds to minutes per orthophoto | The real bottleneck is network reads |
+
+### 5. Interruptible by design
+
+Each image or tile is saved as soon as it finishes (atomic writes: data first, then the
+processed mark). An interrupted run resumes where it stopped, which is what allows splitting
+the country into weekly batches of 40 tiles within the 6-hour GitHub Actions job limit.
+
+If more speed is ever needed: process several tiles in parallel (tiles are independent), or
+run next to the data (Planetary Computer is hosted in Azure West Europe).
+
 ## How it works
 
 The key constraint is resolution: an excavator is about 3 × 10 m.
