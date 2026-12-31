@@ -163,6 +163,15 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         if urlsplit(self.path).path != "/api/label":
             return self._not_found()
+        port = self.server.server_address[1]
+        origin = self.headers.get("Origin")
+        if origin is not None and origin not in (f"http://127.0.0.1:{port}", f"http://localhost:{port}"):
+            return self._json(HTTPStatus.FORBIDDEN, {"error": "origen no permitido"})
+        site = self.headers.get("Sec-Fetch-Site")
+        if site is not None and site not in ("same-origin", "none"):
+            return self._json(HTTPStatus.FORBIDDEN, {"error": "origen no permitido"})
+        if self.headers.get_content_type() != "application/json":
+            return self._json(HTTPStatus.UNSUPPORTED_MEDIA_TYPE, {"error": "se requiere application/json"})
         try:
             length = int(self.headers.get("Content-Length") or 0)
         except ValueError:

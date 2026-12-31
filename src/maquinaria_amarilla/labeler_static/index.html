@@ -78,6 +78,38 @@
 <main id="grid"></main>
 <div id="empty">No hay recortes para este filtro.</div>
 <div id="toast"></div>
+<script id="saver">
+// Per-crop serialized label saves with optimistic UI and safe rollback.
+(function (root) {
+  function createSaver(post) {
+    const chains = {};    // id -> promise of the last queued save
+    const confirmed = {}; // id -> last server-confirmed {label, reviewed}
+    const latest = {};    // id -> sequence number of the newest selection
+    function save(item, label) {
+      const id = item.id;
+      if (!(id in confirmed)) confirmed[id] = { label: item.label, reviewed: item.reviewed };
+      const seq = (latest[id] = (latest[id] || 0) + 1);
+      item.label = label;
+      item.reviewed = true;
+      const run = () => Promise.resolve()
+        .then(() => post(id, label))
+        .then(() => {
+          confirmed[id] = { label, reviewed: true };
+          return { ok: true, rolledBack: false };
+        }, error => {
+          const rolledBack = latest[id] === seq;
+          if (rolledBack) { item.label = confirmed[id].label; item.reviewed = confirmed[id].reviewed; }
+          return { ok: false, rolledBack, error };
+        });
+      chains[id] = (chains[id] || Promise.resolve()).then(run);
+      return chains[id];
+    }
+    return { save };
+  }
+  if (typeof module !== "undefined" && module.exports) module.exports = { createSaver };
+  else root.createSaver = createSaver;
+})(typeof window !== "undefined" ? window : this);
+</script>
 <script>
 "use strict";
 const CLASSES = ["maquina", "bus", "camion", "otro"];
@@ -171,31 +203,30 @@ function columns() {
   return getComputedStyle(grid).gridTemplateColumns.split(" ").filter(Boolean).length || 1;
 }
 
+const saver = createSaver(async (id, label) => {
+  const resp = await fetch("/api/label", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ id, label }),
+  });
+  if (!resp.ok) {
+    let msg = `HTTP ${resp.status}`;
+    try { msg = (await resp.json()).error || msg; } catch (_) {}
+    throw new Error(msg);
+  }
+});
+
 async function setLabel(i, label) {
   const it = view[i];
   if (!it || !CLASSES.includes(label)) return;
-  const before = { label: it.label, reviewed: it.reviewed };
-  it.label = label;
-  it.reviewed = true;
+  const result = saver.save(it, label);
   const stillVisible = matches(it);
   if (stillVisible) { renderCard(i); setFocus(i + 1); updateProgress(); }
   else { render(); }
-  try {
-    const resp = await fetch("/api/label", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ id: it.id, label }),
-    });
-    if (!resp.ok) {
-      let msg = `HTTP ${resp.status}`;
-      try { msg = (await resp.json()).error || msg; } catch (_) {}
-      throw new Error(msg);
-    }
-  } catch (err) {
-    it.label = before.label;
-    it.reviewed = before.reviewed;
-    render();
-    showError(`No se pudo guardar ${it.id}: ${err.message}`);
+  const res = await result;
+  if (!res.ok) {
+    if (res.rolledBack) render();
+    showError(`No se pudo guardar ${it.id}: ${res.error.message}`);
   }
 }
 

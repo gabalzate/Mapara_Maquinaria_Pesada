@@ -1,4 +1,6 @@
 import json
+import shutil
+import subprocess
 import threading
 import urllib.error
 import urllib.request
@@ -6,7 +8,7 @@ import urllib.request
 import pytest
 from PIL import Image
 
-from maquinaria_amarilla.labeler import make_server
+from maquinaria_amarilla.labeler import STATIC, make_server
 
 INDEX = (
     "id,item,imagen,color,score,confianza,area_m2,lon,lat,file\n"
@@ -38,9 +40,10 @@ def get(url):
         return err.code, err.read()
 
 
-def post(url, payload):
+def post(url, payload, headers=None):
     data = json.dumps(payload).encode()
-    req = urllib.request.Request(url, data=data, headers={"Content-Type": "application/json"}, method="POST")
+    headers = {"Content-Type": "application/json", **(headers or {})}
+    req = urllib.request.Request(url, data=data, headers=headers, method="POST")
     try:
         with urllib.request.urlopen(req, timeout=5) as resp:
             return resp.status, resp.read()
@@ -116,6 +119,91 @@ def test_unknown_id_rejected(server):
     _, base, tmp = server
     assert post(base + "/api/label", {"id": "nope", "label": "bus"})[0] == 400
     assert not (tmp / "labels.json").exists()
+
+
+@pytest.mark.parametrize(
+    "headers,status",
+    [
+        ({"Content-Type": "text/plain"}, 415),
+        ({"Origin": "http://evil.example"}, 403),
+        ({"Origin": "http://127.0.0.1:1"}, 403),
+        ({"Sec-Fetch-Site": "cross-site"}, 403),
+        ({"Sec-Fetch-Site": "same-site"}, 403),
+    ],
+)
+def test_cross_origin_or_non_json_rejected_and_file_unchanged(server, headers, status):
+    _, base, tmp = server
+    assert post(base + "/api/label", {"id": "c1", "label": "maquina"})[0] == 200
+    before = (tmp / "labels.json").read_bytes()
+    assert post(base + "/api/label", {"id": "c1", "label": "otro"}, headers)[0] == status
+    assert (tmp / "labels.json").read_bytes() == before
+
+
+def test_same_origin_and_no_origin_accepted(server):
+    srv, base, tmp = server
+    port = srv.server_address[1]
+    same = {"Origin": base, "Sec-Fetch-Site": "same-origin", "Content-Type": "application/json; charset=utf-8"}
+    assert post(base + "/api/label", {"id": "c1", "label": "camion"}, same)[0] == 200
+    assert post(base + "/api/label", {"id": "c2", "label": "bus"}, {"Origin": f"http://localhost:{port}"})[0] == 200
+    assert post(base + "/api/label", {"id": "c1", "label": "otro"})[0] == 200
+    labels = json.loads((tmp / "labels.json").read_text())
+    assert labels["c1"]["label"] == "otro" and labels["c2"]["label"] == "bus"
+
+
+def test_page_loads_saver_and_posts_json(server):
+    _, base, _ = server
+    page = get(base + "/")[1].decode()
+    assert '<script id="saver">' in page
+    assert '"Content-Type": "application/json"' in page
+
+
+SAVER_JS = """
+const { createSaver } = require(%s);
+const log = [];
+const wait = ms => new Promise(r => setTimeout(r, ms));
+(async () => {
+  const out = {};
+  // delayed first call, fast second call: run in order, final = second selection
+  let server = null;
+  let s = createSaver(async (id, label) => {
+    log.push("start:" + label);
+    await wait(label === "bus" ? 50 : 1);
+    server = label;
+    log.push("end:" + label);
+  });
+  let it = { id: "c1", label: null, reviewed: false };
+  await Promise.all([s.save(it, "bus"), s.save(it, "otro")]);
+  out.order = log.slice();
+  out.ordered = { shown: it.label, server };
+  // first call fails after a newer selection: newer stays displayed
+  s = createSaver(async (id, label) => { await wait(5); if (label === "bus") throw new Error("x"); });
+  it = { id: "c1", label: "camion", reviewed: true };
+  const res = await Promise.all([s.save(it, "bus"), s.save(it, "otro")]);
+  out.olderFail = { shown: it.label, first: res[0].ok, second: res[1].ok };
+  // single failing call: roll back to confirmed
+  s = createSaver(async () => { throw new Error("x"); });
+  it = { id: "c2", label: "camion", reviewed: true };
+  const r = await s.save(it, "bus");
+  out.single = { shown: it.label, reviewed: it.reviewed, ok: r.ok, rolledBack: r.rolledBack };
+  console.log(JSON.stringify(out));
+})();
+"""
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node not installed")
+def test_saver_serializes_and_rolls_back_only_latest(tmp_path):
+    html = (STATIC / "index.html").read_text()
+    js = html.split('<script id="saver">', 1)[1].split("</script>", 1)[0]
+    saver_file = tmp_path / "saver.js"
+    saver_file.write_text(js)
+    code = SAVER_JS % json.dumps(str(saver_file))
+    proc = subprocess.run(["node", "-e", code], capture_output=True, text=True, timeout=30)
+    assert proc.returncode == 0, proc.stderr
+    out = json.loads(proc.stdout)
+    assert out["order"] == ["start:bus", "end:bus", "start:otro", "end:otro"]
+    assert out["ordered"] == {"shown": "otro", "server": "otro"}
+    assert out["olderFail"] == {"shown": "otro", "first": False, "second": True}
+    assert out["single"] == {"shown": "camion", "reviewed": True, "ok": False, "rolledBack": True}
 
 
 def test_path_traversal_returns_404(server):
