@@ -31,3 +31,10 @@ def test_scan_classifies_new_oam_candidates_before_commit():  # T6
     t = (WF / "scan.yml").read_text()
     assert "uv run maquinaria-amarilla classify" in t
     assert t.index("maquinaria-amarilla oam") < t.index("maquinaria-amarilla classify") < t.index("Commit data")
+
+
+def test_classify_step_is_bounded_and_survives_a_failed_oam_step():  # R3-001
+    t = (WF / "scan.yml").read_text()
+    step = t[t.index("- name: Classify OAM candidates"):t.index("- name: Sentinel-2")]
+    assert "timeout-minutes: 15" in step
+    assert "if: ${{ !cancelled() && steps.tests.outcome == 'success' }}" in step
