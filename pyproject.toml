@@ -6,6 +6,8 @@ readme = "README.md"
 authors = [
     { name = "Gabriel Alzate", email = "gabriel.andres.alzate@gmail.com" }
 ]
+license = "AGPL-3.0-or-later"
+license-files = ["LICENSE"]
 requires-python = ">=3.12"
 dependencies = [
     "numpy>=2.6.0",

@@ -20,18 +20,20 @@ flowchart LR
   end
 
   subgraph pipeline["Python pipeline (uv)"]
-    CLI["CLI maquinaria-amarilla<br/>oam | s2"]
+    CLI["CLI maquinaria-amarilla<br/>oam | s2 | classify"]
     OAMPY["oam.py<br/>windowed COG reads at 0.2 m"]
     DET["detect.py<br/>yellow/orange HSV + shape + contrast"]
     S2PY["s2.py<br/>60 m bare-soil pass, 10 m blocks,<br/>re-signs SAS per tile"]
     S2DET["s2_detect.py<br/>sub-pixel yellow anomaly"]
+    CLS["classify.py<br/>ONNX YOLO-cls: maquina / bus / camion / otro"]
     COMMON["common.py<br/>clip to Colombia, dedupe, thumbnails,<br/>atomic writes, versioned state"]
   end
 
   subgraph repo["GitHub repository"]
     DATA[("docs/data/*.geojson<br/>docs/thumbs/*.jpg")]
     STATE[("data/*_processed.json")]
-    SCAN[["scan.yml<br/>weekly: new OAM + 40 S2 tiles"]]
+    MODEL[("models/clasificador.onnx")]
+    SCAN[["scan.yml<br/>weekly: new OAM, classify,<br/>40 S2 tiles"]]
     PAGES[["pages.yml<br/>deploy docs/"]]
   end
 
@@ -42,6 +44,9 @@ flowchart LR
   GB -- "country boundary" --> COMMON
   CLI --> OAMPY
   CLI --> S2PY
+  CLI --> CLS
+  MODEL --> CLS
+  CLS -- "adds clase + prob" --> DATA
   OAMPY --> DET
   S2PY --> S2DET
   OAMPY --> COMMON
@@ -184,11 +189,30 @@ For each of the ~163 MGRS tiles over Colombia, the least-cloudy scene of the las
    alluvial mining areas (pits, turbid rivers), useful as "activity with a compatible
    signature", not as identified machines.
 
+### Machinery classifier (second stage, `classify.py`)
+
+Colour and shape alone cannot tell an excavator from a yellow bus, a truck or a painted
+slab: in the first full OpenAerialMap scan most candidates were buses and painted surfaces.
+Every OAM candidate therefore goes through a classifier:
+
+1. A 32 m × 32 m crop (224 px) is read around the candidate (`crops.py`).
+2. A YOLO classification model (`yolo11n-cls`, exported to ONNX and run with
+   `onnxruntime`, no PyTorch needed) labels it `maquina`, `bus`, `camion` or `otro`.
+3. The map shows only `maquina` by default; "Mostrar descartados" reveals the rest.
+   For machines, `confianza` comes from the classifier probability
+   (≥ 0.9 alta, ≥ 0.6 media).
+
+Training data (`train.py`): APOCE aerial construction equipment (MIT), VisDrone buses,
+trucks and cars (CC BY-NC-SA 3.0), and the 218 Colombian OAM candidates, pre-labelled by
+the agent and reviewed one by one by a human (`labeler.py`). External sources are capped per
+class so trucks and buses do not swamp machinery. On held-out data the classifier stopped
+confusing buses with machinery (66/306 → 0/306 VisDrone test buses), but it was evaluated
+with very few Colombian machines (6 in total), so it may hide real machinery.
+
 ### Known limitations
 
-- Colour + shape cannot tell a yellow machine from a yellow-painted slab or court logo:
-  expect false positives in `media`. A trained object detector (YOLO on labelled OAM
-  crops) is the next step to raise precision.
+- The classifier was trained with few Colombian machines; more labelled local examples are
+  the most valuable next step. Sentinel-2 detections are not classified (10 m is too coarse).
 - Orange is harder than yellow: an orange machine parked on vivid orange laterite is
   rejected by the contrast rule, and orange tarps or vehicles can be false positives.
   Sentinel-2 searches yellow only (an orange sub-pixel is indistinguishable from laterite).
@@ -206,8 +230,24 @@ uv run pytest                                   # detector tests
 uv run maquinaria-amarilla oam --max-items 10   # scan new OpenAerialMap imagery
 uv run maquinaria-amarilla s2 --tiles 18NVP     # scan specific Sentinel-2 tiles
 uv run maquinaria-amarilla s2 --max-tiles 20    # next 20 unscanned tiles
+uv run maquinaria-amarilla classify             # classify new OAM candidates (ONNX)
 python3 -m http.server -d docs                  # preview the map at localhost:8000
 ```
+
+Retraining the classifier (local, GPU recommended; installs PyTorch + Ultralytics):
+
+```bash
+uv sync --group train
+uv run python -m maquinaria_amarilla.crops                 # 32 m crops of OAM candidates
+uv run python -m maquinaria_amarilla.labeler               # review labels at 127.0.0.1:8770
+uv run python -m maquinaria_amarilla.datasets apoce        # external datasets → crops
+uv run python -m maquinaria_amarilla.datasets visdrone
+uv run --group train python -m maquinaria_amarilla.train --visdrone --cap-external 1200
+uv run --group train python -m maquinaria_amarilla.classify export   # → models/clasificador.onnx
+uv run maquinaria-amarilla classify --force                # reclassify with the new model
+```
+
+Training data and runs live in `training/` (git-ignored).
 
 Runs are incremental: `data/oam_processed.json` and `data/s2_processed.json` record what
 was scanned, so the next run only processes new imagery or newer scenes.
@@ -247,6 +287,9 @@ To publish a fork:
 
 ## Licences
 
-Code: MIT. Detections inherit the attribution of their imagery: OpenAerialMap items are
-CC-BY 4.0 (provider named on each point); Sentinel-2 crops "contain modified Copernicus
-Sentinel data".
+- **Code:** [AGPL-3.0-or-later](LICENSE) (the training pipeline uses Ultralytics, AGPL-3.0).
+- **Classifier weights** (`models/clasificador.onnx`): CC BY-NC-SA 4.0, non-commercial, because
+  they were trained on VisDrone (CC BY-NC-SA 3.0); other training data: APOCE (MIT) and
+  OpenAerialMap crops (CC-BY 4.0). Details in `models/clasificador.json`.
+- **Detections:** inherit the attribution of their imagery: OpenAerialMap items are CC-BY 4.0
+  (provider named on each point); Sentinel-2 crops "contain modified Copernicus Sentinel data".
