@@ -1,0 +1,248 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Revisión de recortes — Maquinaria Amarilla</title>
+<style>
+  :root {
+    --maquina: #f5b301; --bus: #2f7de1; --camion: #8e44ad; --otro: #7f8c8d; --none: #c0392b;
+    --bg: #16181d; --card: #22252c; --fg: #e8e8e8; --muted: #9aa0a6; --focus: #ffffff;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 14px/1.4 system-ui, sans-serif; background: var(--bg); color: var(--fg); }
+  header { position: sticky; top: 0; z-index: 5; background: #0f1115; padding: 10px 16px;
+           display: flex; flex-wrap: wrap; gap: 12px; align-items: center; border-bottom: 1px solid #333; }
+  header h1 { font-size: 16px; margin: 0 12px 0 0; }
+  .filters button, .filters select { background: #2b2f37; color: var(--fg); border: 1px solid #444;
+           padding: 4px 10px; border-radius: 4px; cursor: pointer; font: inherit; }
+  .filters button.active { background: #4a5260; border-color: #888; }
+  #progress { font-weight: 600; margin-left: auto; }
+  #help { color: var(--muted); font-size: 12px; width: 100%; }
+  kbd { background: #333; border-radius: 3px; padding: 0 4px; font-size: 11px; }
+  #grid { display: grid; grid-template-columns: repeat(6, 1fr); gap: 10px; padding: 14px 16px; }
+  @media (max-width: 1100px) { #grid { grid-template-columns: repeat(4, 1fr); } }
+  @media (max-width: 700px) { #grid { grid-template-columns: repeat(2, 1fr); } }
+  .card { background: var(--card); border: 3px solid transparent; border-radius: 6px; padding: 6px;
+          outline: none; position: relative; }
+  .card.focused { border-color: var(--focus); }
+  .card.reviewed { opacity: .72; }
+  .card.reviewed.focused { opacity: 1; }
+  .card img { width: 100%; aspect-ratio: 1; object-fit: cover; display: block; border-radius: 3px;
+              image-rendering: auto; background: #000; }
+  .meta { display: flex; justify-content: space-between; gap: 4px; font-size: 11px; color: var(--muted);
+          margin: 4px 0; white-space: nowrap; overflow: hidden; }
+  .pre { position: absolute; top: 10px; left: 10px; padding: 2px 8px; border-radius: 10px; font-size: 12px;
+         font-weight: 700; color: #111; }
+  .pre.none { background: var(--none); color: #fff; }
+  .final { position: absolute; top: 10px; right: 10px; padding: 2px 8px; border-radius: 10px; font-size: 12px;
+           font-weight: 700; background: #111; color: #fff; border: 2px solid #fff; }
+  .final.changed { border-color: #ff6b6b; }
+  .choices { display: grid; grid-template-columns: repeat(4, 1fr); gap: 3px; }
+  .choices button { font: inherit; font-size: 11px; padding: 3px 0; border-radius: 3px; cursor: pointer;
+                    border: 1px solid #555; background: #2b2f37; color: var(--fg); }
+  .choices button.sel { color: #111; font-weight: 700; border-color: #fff; }
+  .bg-maquina { background: var(--maquina) !important; } .bg-bus { background: var(--bus) !important; }
+  .bg-camion { background: var(--camion) !important; color: #fff !important; } .bg-otro { background: var(--otro) !important; }
+  .note { font-size: 11px; color: var(--muted); min-height: 1.4em; overflow: hidden; text-overflow: ellipsis;
+          white-space: nowrap; }
+  #empty { padding: 40px; text-align: center; color: var(--muted); display: none; }
+  #toast { position: fixed; bottom: 20px; left: 50%; transform: translateX(-50%); background: #c0392b; color: #fff;
+           padding: 10px 18px; border-radius: 6px; display: none; z-index: 10; box-shadow: 0 4px 12px #0008; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Revisión de recortes</h1>
+  <div class="filters">
+    <button data-filter="todos" class="active">Todos</button>
+    <button data-filter="sin">Sin revisar</button>
+    <button data-filter="rev">Revisados</button>
+    <select id="byLabel" title="Filtrar por etiqueta">
+      <option value="">Por etiqueta…</option>
+      <option value="maquina">Máquina</option>
+      <option value="bus">Bus</option>
+      <option value="camion">Camión</option>
+      <option value="otro">Otro</option>
+      <option value="__none">Sin etiqueta previa</option>
+    </select>
+  </div>
+  <a href="/api/export" download="labels.json" style="color:var(--muted)">Exportar JSON</a>
+  <span id="progress">0 de 0 revisados</span>
+  <div id="help">
+    <kbd>1</kbd> máquina · <kbd>2</kbd> bus · <kbd>3</kbd> camión · <kbd>4</kbd> otro ·
+    <kbd>Enter</kbd> aceptar pre-etiqueta · <kbd>←</kbd><kbd>→</kbd><kbd>↑</kbd><kbd>↓</kbd> o <kbd>J</kbd>/<kbd>K</kbd> moverse ·
+    clic en una etiqueta para elegirla. Se guarda al instante.
+  </div>
+</header>
+<main id="grid"></main>
+<div id="empty">No hay recortes para este filtro.</div>
+<div id="toast"></div>
+<script>
+"use strict";
+const CLASSES = ["maquina", "bus", "camion", "otro"];
+const NAMES = { maquina: "Máquina", bus: "Bus", camion: "Camión", otro: "Otro" };
+let items = [];
+let view = [];
+let focus = 0;
+let filter = { kind: "todos", label: "" };
+
+const grid = document.getElementById("grid");
+const toast = document.getElementById("toast");
+let toastTimer = null;
+
+function showError(msg) {
+  toast.textContent = msg;
+  toast.style.display = "block";
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => { toast.style.display = "none"; }, 4000);
+}
+
+function matches(it) {
+  if (filter.kind === "sin" && it.reviewed) return false;
+  if (filter.kind === "rev" && !it.reviewed) return false;
+  if (filter.label === "__none") return !it.prelabel;
+  if (filter.label) return (it.label || it.prelabel) === filter.label;
+  return true;
+}
+
+function updateProgress() {
+  const done = items.filter(it => it.reviewed).length;
+  document.getElementById("progress").textContent = `${done} de ${items.length} revisados`;
+}
+
+function cardHtml(it, i) {
+  const pre = it.prelabel
+    ? `<span class="pre bg-${it.prelabel}">${NAMES[it.prelabel]}</span>`
+    : `<span class="pre none">sin etiqueta</span>`;
+  const fin = it.reviewed && it.label
+    ? `<span class="final ${it.label !== it.prelabel ? "changed" : ""}" title="Etiqueta revisada">✓ ${NAMES[it.label] || it.label}</span>`
+    : "";
+  const buttons = CLASSES.map((c, k) =>
+    `<button data-label="${c}" class="${it.label === c ? "sel bg-" + c : ""}" title="Tecla ${k + 1}">${NAMES[c]}</button>`
+  ).join("");
+  const tip = `id: ${it.id}\nimagen: ${it.imagen || "?"}\nitem: ${it.item || "?"}\nconfianza: ${it.confianza || "?"}` +
+              `\nárea: ${it.area_m2 || "?"} m²\nlon/lat: ${it.lon}, ${it.lat}`;
+  const score = it.score !== undefined && it.score !== "" ? Number(it.score).toFixed(2) : "?";
+  return `<div class="card ${it.reviewed ? "reviewed" : ""} ${i === focus ? "focused" : ""}" data-i="${i}" title="${esc(tip)}">
+    ${pre}${fin}
+    <img loading="lazy" src="/crops/${encodeURIComponent(it.file)}" alt="${esc(it.id)}">
+    <div class="meta"><span>${esc(it.id)}</span><span>${esc(it.color || "")} · ${score}</span></div>
+    <div class="note">${esc(it.note || "")}</div>
+    <div class="choices">${buttons}</div>
+  </div>`;
+}
+
+function esc(s) {
+  return String(s).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+}
+
+function render() {
+  view = items.filter(matches);
+  if (focus >= view.length) focus = Math.max(0, view.length - 1);
+  grid.innerHTML = view.map(cardHtml).join("");
+  document.getElementById("empty").style.display = view.length ? "none" : "block";
+  updateProgress();
+  scrollToFocus();
+}
+
+function renderCard(i) {
+  const el = grid.querySelector(`.card[data-i="${i}"]`);
+  if (el) el.outerHTML = cardHtml(view[i], i);
+}
+
+function setFocus(i) {
+  if (!view.length) return;
+  const prev = focus;
+  focus = Math.min(Math.max(i, 0), view.length - 1);
+  const a = grid.querySelector(`.card[data-i="${prev}"]`);
+  if (a) a.classList.remove("focused");
+  const b = grid.querySelector(`.card[data-i="${focus}"]`);
+  if (b) b.classList.add("focused");
+  scrollToFocus();
+}
+
+function scrollToFocus() {
+  const el = grid.querySelector(`.card[data-i="${focus}"]`);
+  if (el) el.scrollIntoView({ block: "nearest" });
+}
+
+function columns() {
+  return getComputedStyle(grid).gridTemplateColumns.split(" ").filter(Boolean).length || 1;
+}
+
+async function setLabel(i, label) {
+  const it = view[i];
+  if (!it || !CLASSES.includes(label)) return;
+  const before = { label: it.label, reviewed: it.reviewed };
+  it.label = label;
+  it.reviewed = true;
+  const stillVisible = matches(it);
+  if (stillVisible) { renderCard(i); setFocus(i + 1); updateProgress(); }
+  else { render(); }
+  try {
+    const resp = await fetch("/api/label", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ id: it.id, label }),
+    });
+    if (!resp.ok) {
+      let msg = `HTTP ${resp.status}`;
+      try { msg = (await resp.json()).error || msg; } catch (_) {}
+      throw new Error(msg);
+    }
+  } catch (err) {
+    it.label = before.label;
+    it.reviewed = before.reviewed;
+    render();
+    showError(`No se pudo guardar ${it.id}: ${err.message}`);
+  }
+}
+
+grid.addEventListener("click", ev => {
+  const card = ev.target.closest(".card");
+  if (!card) return;
+  const i = Number(card.dataset.i);
+  const btn = ev.target.closest("button[data-label]");
+  if (btn) { setLabel(i, btn.dataset.label); return; }
+  setFocus(i);
+});
+
+document.addEventListener("keydown", ev => {
+  if (ev.target.tagName === "SELECT" || ev.ctrlKey || ev.metaKey || ev.altKey) return;
+  const k = ev.key;
+  if (k >= "1" && k <= "4") { setLabel(focus, CLASSES[Number(k) - 1]); }
+  else if (k === "Enter") {
+    const it = view[focus];
+    if (it && it.prelabel) setLabel(focus, it.prelabel);
+    else if (it) showError("Este recorte no tiene pre-etiqueta: usa 1–4.");
+  }
+  else if (k === "ArrowRight" || k === "j" || k === "J") setFocus(focus + 1);
+  else if (k === "ArrowLeft" || k === "k" || k === "K") setFocus(focus - 1);
+  else if (k === "ArrowDown") setFocus(focus + columns());
+  else if (k === "ArrowUp") setFocus(focus - columns());
+  else return;
+  ev.preventDefault();
+});
+
+document.querySelectorAll(".filters button").forEach(btn => btn.addEventListener("click", () => {
+  document.querySelectorAll(".filters button").forEach(b => b.classList.remove("active"));
+  btn.classList.add("active");
+  filter.kind = btn.dataset.filter;
+  focus = 0;
+  render();
+}));
+document.getElementById("byLabel").addEventListener("change", ev => {
+  filter.label = ev.target.value;
+  focus = 0;
+  ev.target.blur();
+  render();
+});
+
+fetch("/api/items")
+  .then(r => { if (!r.ok) throw new Error(`HTTP ${r.status}`); return r.json(); })
+  .then(data => { items = data; render(); })
+  .catch(err => showError(`No se pudieron cargar los recortes: ${err.message}`));
+</script>
+</body>
+</html>
