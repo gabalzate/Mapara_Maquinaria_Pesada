@@ -18,10 +18,11 @@ def main() -> None:
     cls = sub.add_parser(
         "classify",
         help="Classify OpenAerialMap candidates (maquina/bus/camion/otro) with models/clasificador.onnx.",
-        description="Add clase, prob_clase and modelo to docs/data/oam.geojson features lacking clase; "
-        "machinery confianza comes from the classifier. Sentinel-2 detections are not classified.",
+        description="Write clase, prob_clase, modelo and confianza for OAM candidates to "
+        "docs/data/oam_clases.json (docs/data/oam.geojson is only read); machinery confianza comes "
+        "from the classifier. Sentinel-2 detections are not classified.",
     )
-    cls.add_argument("--force", action="store_true", help="Reclassify features that already have clase.")
+    cls.add_argument("--force", action="store_true", help="Reclassify candidates already classified.")
     args = parser.parse_args()
 
     if args.cmd == "oam":

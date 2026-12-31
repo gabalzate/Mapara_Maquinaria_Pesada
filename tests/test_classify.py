@@ -136,35 +136,94 @@ def test_classify_features_adds_properties_and_groups_by_item():
                      "por_clase": {"maquina": 2, "bus": 1}}
 
 
-def test_run_skips_already_classified_and_ignores_sentinel2(tmp_path, capsys):
+def read_classes(path):
+    return json.loads((path.parent / "oam_clases.json").read_text())
+
+
+def entry(clase="otro", prob=0.9, modelo="old", confianza="baja", coords=(-75.0, 6.0), item="it1"):
+    return {"clase": clase, "prob_clase": prob, "modelo": modelo, "confianza": confianza,
+            "coords": list(coords), "item": item}
+
+
+def write_classes(path, clases, modelo="old"):
+    (path.parent / "oam_clases.json").write_text(json.dumps({"modelo": modelo, "clases": clases}))
+
+
+def test_run_writes_classes_file_and_leaves_oam_untouched(tmp_path, capsys):
     path = tmp_path / "oam.geojson"
-    done = feat("a", clase="otro", prob_clase=0.9, modelo="old")
-    write_fc(path, [done, feat("b"), feat("s", fuente="Sentinel-2 L2A")], {"fuente": "OpenAerialMap", "x": 1})
+    write_fc(path, [feat("a"), feat("b", "it2"), feat("s", fuente="Sentinel-2 L2A")])
+    before = path.read_bytes()
+    stats = classify.run(path, classifier=CLF, extract=stub_extractor({"a": 10, "b": 20}))
+    assert path.read_bytes() == before
+    data = read_classes(path)
+    assert data == {"modelo": "fake-model", "clases": {
+        "a": entry("maquina", 0.973, "fake-model", "alta"),
+        "b": entry("bus", 0.81, "fake-model", "baja", item="it2")}}
+    assert stats["classified"] == 2 and stats["skipped"] == 0
+    assert "2 classified, 0 skipped, 0 failed" in capsys.readouterr().out
+    assert sorted(x.name for x in tmp_path.iterdir() if x.suffix == ".tmp") == []
+
+
+def test_run_classes_path_parameter(tmp_path):
+    path = tmp_path / "oam.geojson"
+    out = tmp_path / "sub" / "elsewhere.json"
+    out.parent.mkdir()
+    write_fc(path, [feat("a")])
+    classify.run(path, classifier=CLF, extract=stub_extractor({"a": 10}), classes_path=out)
+    assert json.loads(out.read_text())["clases"]["a"]["clase"] == "maquina"
+    assert not (tmp_path / "oam_clases.json").exists()
+
+
+def test_run_skips_already_classified_unchanged_and_ignores_sentinel2(tmp_path, capsys):
+    path = tmp_path / "oam.geojson"
+    write_fc(path, [feat("a"), feat("b"), feat("s", fuente="Sentinel-2 L2A")])
+    write_classes(path, {"a": entry()})
     calls = []
     stats = classify.run(path, classifier=CLF, extract=stub_extractor({"b": 20}, calls=calls))
     assert calls == [("it1", ["b"])]
-    data = json.loads(path.read_text())
-    assert data["metadata"]["x"] == 1
-    a, b, s = (f["properties"] for f in data["features"])
-    assert (a["clase"], a["modelo"]) == ("otro", "old")
-    assert b["clase"] == "bus"
-    assert "clase" not in s and s["confianza"] == "baja"
+    clases = read_classes(path)["clases"]
+    assert clases["a"] == entry()
+    assert clases["b"]["clase"] == "bus" and "s" not in clases
     assert stats["classified"] == 1 and stats["skipped"] == 1
     assert "1 classified, 1 skipped, 0 failed" in capsys.readouterr().out
 
 
+def test_run_nothing_to_do_writes_nothing(tmp_path):
+    path = tmp_path / "oam.geojson"
+    write_fc(path, [feat("a"), feat("s", fuente="Sentinel-2 L2A")])
+    write_classes(path, {"a": entry()})
+    before = (tmp_path / "oam_clases.json").read_bytes()
+    stats = classify.run(path, classifier=CLF, extract=stub_extractor({}))
+    assert stats["classified"] == 0 and stats["skipped"] == 1
+    assert (tmp_path / "oam_clases.json").read_bytes() == before
+    assert not (tmp_path / "oam_clases.json.lock").exists()
+
+
+@pytest.mark.parametrize("change", ["moved", "item"])
+def test_run_reclassifies_feature_that_moved_or_changed_item(tmp_path, change):
+    path = tmp_path / "oam.geojson"
+    write_fc(path, [feat("a")])
+    old = entry(coords=(-75.5, 6.5)) if change == "moved" else entry(item="it0")
+    write_classes(path, {"a": old})
+    calls = []
+    stats = classify.run(path, classifier=CLF, extract=stub_extractor({"a": 10}, calls=calls))
+    assert calls == [("it1", ["a"])] and stats["skipped"] == 0
+    assert read_classes(path)["clases"]["a"] == entry("maquina", 0.973, "fake-model", "alta")
+
+
 def test_run_force_reclassifies(tmp_path):
     path = tmp_path / "oam.geojson"
-    write_fc(path, [feat("a", clase="otro", prob_clase=0.9, modelo="old")])
-    classify.run(path, force=True, classifier=CLF, extract=stub_extractor({"a": 10}))
-    p = json.loads(path.read_text())["features"][0]["properties"]
-    assert (p["clase"], p["modelo"], p["confianza"]) == ("maquina", "fake-model", "alta")
+    write_fc(path, [feat("a")])
+    write_classes(path, {"a": entry()})
+    stats = classify.run(path, force=True, classifier=CLF, extract=stub_extractor({"a": 10}))
+    assert stats["skipped"] == 0
+    assert read_classes(path)["clases"]["a"] == entry("maquina", 0.973, "fake-model", "alta")
 
 
-def test_run_failures_leave_features_untouched_and_continue(tmp_path, capsys):
+def test_run_failures_leave_no_entry_and_continue(tmp_path, capsys):
     path = tmp_path / "oam.geojson"
-    original = [feat("a"), feat("b"), feat("c", "it2")]
-    write_fc(path, original)
+    write_fc(path, [feat("a"), feat("b"), feat("c", "it2")])
+    before = path.read_bytes()
 
     def extract(item, feats):
         if item == "it2":
@@ -172,78 +231,74 @@ def test_run_failures_leave_features_untouched_and_continue(tmp_path, capsys):
         yield from stub_extractor({"b": 20}, fail={"a"})(item, feats)
 
     stats = classify.run(path, classifier=CLF, extract=extract)
-    a, b, c = (f["properties"] for f in json.loads(path.read_text())["features"])
-    assert a == original[0]["properties"] and c == original[2]["properties"]
-    assert b["clase"] == "bus"
+    assert set(read_classes(path)["clases"]) == {"b"}
+    assert path.read_bytes() == before
     assert sorted(i for i, _ in stats["failed"]) == ["a", "c"]
     out = capsys.readouterr()
     assert "1 classified, 0 skipped, 2 failed" in out.out
     assert "boom a" in out.err and "cannot open COG" in out.err
 
 
-def test_run_merges_into_file_rewritten_during_classification(tmp_path):
-    """Another process (weekly scan) may rewrite oam.geojson meanwhile: results merge by id."""
+def test_run_preserves_entries_for_other_ids(tmp_path):
     path = tmp_path / "oam.geojson"
     write_fc(path, [feat("a")])
+    gone = entry(coords=(-74.0, 5.0), item="it7")
+    write_classes(path, {"gone": gone})
 
     def extract(item, feats):
-        write_fc(path, [feat("a"), feat("new", "it9")], {"fuente": "OpenAerialMap", "v": 2})
+        # another writer lands while we classify: its entry must survive our commit
+        clases = read_classes(path)["clases"]
+        write_classes(path, {**clases, "late": entry(item="it9")})
         yield from stub_extractor({"a": 10})(item, feats)
 
     classify.run(path, classifier=CLF, extract=extract)
-    data = json.loads(path.read_text())
-    assert data["metadata"]["v"] == 2
-    a, new = (f["properties"] for f in data["features"])
-    assert a["clase"] == "maquina" and "clase" not in new
+    clases = read_classes(path)["clases"]
+    assert clases["gone"] == gone and clases["late"] == entry(item="it9")
+    assert clases["a"]["clase"] == "maquina"
 
 
-def test_run_retries_when_file_changes_between_merge_and_commit(tmp_path):
-    """A writer landing after the re-read must not be lost: the merge is redone on fresh data."""
-    path = tmp_path / "oam.geojson"
-    write_fc(path, [feat("a")])
-    calls = []
+def test_concurrent_runs_on_different_ids_both_land(tmp_path, monkeypatch):
+    """Two runs committing at the same time: flock serializes the read-merge-write."""
+    import threading
+    import time
 
-    def concurrent_writer():
-        calls.append(1)
-        if len(calls) == 1:
-            write_fc(path, [feat("a"), feat("late", "it9")], {"fuente": "OpenAerialMap", "v": 3})
+    out = tmp_path / "oam_clases.json"
+    srcs = []
+    for fid, item in (("a", "it1"), ("b", "it2")):
+        src = tmp_path / f"{fid}.geojson"
+        write_fc(src, [feat(fid, item)])
+        srcs.append(src)
+    barrier = threading.Barrier(2)
+    real_read = classify._read_classes
 
-    classify.run(path, classifier=CLF, extract=stub_extractor({"a": 10}), before_commit=concurrent_writer)
-    data = json.loads(path.read_text())
-    assert len(calls) == 2 and data["metadata"]["v"] == 3
-    a, late = (f["properties"] for f in data["features"])
-    assert a["clase"] == "maquina" and late["id"] == "late" and "clase" not in late
+    def slow_read(p):
+        data = real_read(p)
+        time.sleep(0.2)  # widen the read-merge-write window: unlocked writers would lose an id
+        return data
 
-
-def test_run_does_not_overwrite_feature_changed_meanwhile(tmp_path):
-    """If the feature itself changed (moved / classified by another run), its new state wins."""
-    path = tmp_path / "oam.geojson"
-    write_fc(path, [feat("a")])
-    moved = feat("a", clase="bus", prob_clase=0.99, modelo="other")
-    moved["geometry"]["coordinates"] = [-75.5, 6.5]
+    monkeypatch.setattr(classify, "_read_classes", slow_read)
 
     def extract(item, feats):
-        write_fc(path, [moved])
-        yield from stub_extractor({"a": 10})(item, feats)
+        barrier.wait(timeout=5)  # both runs have computed results before either commits
+        yield from stub_extractor({"a": 10, "b": 20})(item, feats)
 
-    classify.run(path, classifier=CLF, extract=extract)
-    p = json.loads(path.read_text())["features"][0]["properties"]
-    assert (p["clase"], p["modelo"]) == ("bus", "other")
+    errors = []
 
+    def worker(src):
+        try:
+            classify.run(src, classifier=CLF, extract=extract, classes_path=out)
+        except Exception as e:  # noqa: BLE001
+            errors.append(e)
 
-def test_run_gives_up_on_persistent_conflict_without_clobbering(tmp_path):
-    path = tmp_path / "oam.geojson"
-    write_fc(path, [feat("a")])
-    n = []
-
-    def always_writes():
-        n.append(1)
-        write_fc(path, [feat("a")], {"fuente": "OpenAerialMap", "v": len(n)})
-
-    with pytest.raises(RuntimeError, match="kept changing"):
-        classify.run(path, classifier=CLF, extract=stub_extractor({"a": 10}), before_commit=always_writes)
-    data = json.loads(path.read_text())
-    assert data["metadata"]["v"] == len(n) and "clase" not in data["features"][0]["properties"]
+    threads = [threading.Thread(target=worker, args=(s,)) for s in srcs]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join(timeout=10)
+    assert errors == []
+    clases = json.loads(out.read_text())["clases"]
+    assert set(clases) == {"a", "b"}
+    assert [x.name for x in tmp_path.iterdir() if x.name.endswith(".tmp")] == []
 
 
 def test_cli_wires_classify_command(monkeypatch):
@@ -257,3 +312,12 @@ def test_cli_wires_classify_command(monkeypatch):
     monkeypatch.setattr(sys, "argv", ["maquinaria-amarilla", "classify"])
     pkg.main()
     assert seen == {"force": False}
+
+
+def test_run_leaves_only_data_files_in_published_dir(tmp_path):
+    """The flock file lives outside docs/ so the weekly commit never publishes it."""
+    path = tmp_path / "oam.geojson"
+    write_fc(path, [feat("a")])
+    classify.run(path, classifier=CLF, extract=stub_extractor({"a": 10}))
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["oam.geojson", "oam_clases.json"]
+    assert tmp_path not in classify.lock_path(tmp_path / "oam_clases.json").parents

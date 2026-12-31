@@ -7,20 +7,24 @@ the pipeline only needs onnxruntime (no torch / ultralytics).
     uv run --group train python -m maquinaria_amarilla.classify parity [--n 20]
     uv run maquinaria-amarilla classify [--force]
 
-``classify`` reads docs/data/oam.geojson, crops 32 m x 32 m (224 px) around every
-feature lacking ``clase`` (all with ``--force``), and adds ``clase``, ``prob_clase``
-and ``modelo``. For ``clase == maquina`` the classifier sets ``confianza``
-(>= 0.9 alta, >= 0.6 media, else baja); other classes keep the colour confidence.
+``classify`` reads docs/data/oam.geojson (never writes it: the weekly scan owns that file),
+crops 32 m x 32 m (224 px) around every OAM feature not yet classified at its current
+position/item (all with ``--force``) and stores ``clase``, ``prob_clase``, ``modelo`` and
+``confianza`` by feature id in docs/data/oam_clases.json, which the map merges on load.
+For ``clase == maquina`` the classifier sets ``confianza`` (>= 0.9 alta, >= 0.6 media,
+else baja); other classes keep the colour confidence.
 Sentinel-2 detections (10 m) are never classified.
 """
 
 from __future__ import annotations
 
 import argparse
-import copy
+import fcntl
+import hashlib
 import json
 import os
 import sys
+import tempfile
 import time
 from collections import Counter, defaultdict
 from datetime import date
@@ -28,10 +32,11 @@ from pathlib import Path
 
 import numpy as np
 
-from .common import confidence_label, load_collection, write_atomic, write_collection
+from .common import confidence_label, load_collection, write_atomic
 
 ROOT = Path(__file__).resolve().parents[2]
 SOURCE = ROOT / "docs" / "data" / "oam.geojson"
+CLASSES = SOURCE.with_name("oam_clases.json")  # classifier output, merged by the map
 MODELS = ROOT / "models"
 MODEL = MODELS / "clasificador.onnx"
 RUN = "yolo11n-cls_e30_s0_vis"
@@ -96,18 +101,31 @@ def class_confidence(clase: str, prob: float, props: dict) -> str:
     return props["confianza"]
 
 
-def classify_features(features: list[dict], classifier, extract, force: bool = False) -> dict:
+KEYS = ("clase", "prob_clase", "modelo", "confianza")
+
+
+def is_current(entry: dict | None, f: dict) -> bool:
+    """A stored classification applies only while the feature keeps its position and item."""
+    return (entry is not None and entry.get("coords") == list(f["geometry"]["coordinates"])
+            and entry.get("item") == f["properties"].get("item"))
+
+
+def classify_features(features: list[dict], classifier, extract, force: bool = False,
+                      classes: dict | None = None, results: dict | None = None) -> dict:
     """Classify eligible OAM features in place, grouped by item; returns run statistics.
 
+    Features with a current entry in `classes` are skipped unless `force`. Each successful
+    classification is also stored in `results` (if given) as a classes-file entry by id.
     `extract(item, feats)` yields (feature, rgb_crop | Exception) and may raise for the item.
     """
+    classes = classes or {}
     by_item: dict[str, list[dict]] = defaultdict(list)
     skipped = 0
     for f in features:
         p = f["properties"]
         if p.get("fuente") != CLASSIFIABLE:
             continue
-        if "clase" in p and not force:
+        if not force and is_current(classes.get(p.get("id")), f):
             skipped += 1
         else:
             by_item[p.get("item")].append(f)
@@ -130,6 +148,9 @@ def classify_features(features: list[dict], classifier, extract, force: bool = F
                     continue
                 changed += conf != p.get("confianza")
                 p.update(clase=label, prob_clase=round(prob, 3), modelo=classifier.modelo, confianza=conf)
+                if results is not None:
+                    results[p["id"]] = {**{k: p[k] for k in KEYS},
+                                        "coords": list(f["geometry"]["coordinates"]), "item": p.get("item")}
                 counts[label] += 1
         except Exception as e:  # noqa: BLE001
             failed += [(f["properties"]["id"], f"{item}: {type(e).__name__}: {e}")
@@ -138,44 +159,58 @@ def classify_features(features: list[dict], classifier, extract, force: bool = F
             "confianza_changed": changed, "por_clase": dict(counts)}
 
 
-KEYS = ("clase", "prob_clase", "modelo", "confianza")
-COMMIT_ATTEMPTS = 5
+def _read_classes(path: Path) -> dict:
+    """Current classes file ({"modelo", "clases"}); empty when it does not exist yet."""
+    if not path.exists():
+        return {"clases": {}}
+    data = json.loads(path.read_text())
+    data.setdefault("clases", {})
+    return data
 
 
-def _fingerprint(f: dict) -> tuple:
-    """What must be unchanged for a computed result to still apply to this feature."""
-    p = f["properties"]
-    return (tuple(f["geometry"]["coordinates"]), p.get("item"), tuple(p.get(k) for k in KEYS))
+def lock_path(path: Path) -> Path:
+    """Lock file outside the published docs/ tree (one per classes file)."""
+    digest = hashlib.sha1(str(Path(path).resolve()).encode()).hexdigest()[:16]
+    return Path(tempfile.gettempdir()) / f"maquinaria-clases-{digest}.lock"
 
 
-def _commit(path: Path, results: dict, snapshot: dict, before_commit=None) -> None:
-    """Version-checked write: merge on the current file and replace it only if nobody wrote
-    in between; otherwise redo the merge on the fresh data (bounded retries)."""
-    for _ in range(COMMIT_ATTEMPTS):
-        raw = path.read_bytes()
-        data = json.loads(raw)
-        for f in data["features"]:
-            pid = f["properties"].get("id")
-            if pid in results and _fingerprint(f) == snapshot[pid]:
-                f["properties"].update(results[pid])
-        tmp = path.with_name(path.name + ".classify.tmp")
-        write_collection(tmp, data["features"], data.get("metadata", {}))
-        if before_commit is not None:
-            before_commit()
-        if path.read_bytes() == raw:
-            os.replace(tmp, path)
-            return
-        tmp.unlink()
-    raise RuntimeError(f"{path} kept changing; classification not written (run classify again)")
+def _merge_classes(path: Path, results: dict, modelo: str) -> None:
+    """Merge `results` by id into the classes file, serialized with other runs by flock.
+
+    Under the exclusive lock the file is re-read, so entries other runs committed meanwhile
+    are kept; the new file is staged in a unique temp file, fsynced and renamed into place.
+    """
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with open(lock_path(path), "a") as lock:
+        fcntl.flock(lock.fileno(), fcntl.LOCK_EX)
+        try:
+            data = _read_classes(path)
+            data["modelo"] = modelo
+            data["clases"].update(results)
+            fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=path.name + ".", suffix=".tmp")
+            try:
+                with os.fdopen(fd, "w") as fh:
+                    os.fchmod(fh.fileno(), 0o644)
+                    json.dump({"modelo": data["modelo"], "clases": data["clases"]}, fh,
+                              ensure_ascii=False, separators=(",", ":"), sort_keys=True)
+                    fh.flush()
+                    os.fsync(fh.fileno())
+                os.replace(tmp, path)
+            except BaseException:
+                os.unlink(tmp)
+                raise
+        finally:
+            fcntl.flock(lock.fileno(), fcntl.LOCK_UN)
 
 
 def run(path: Path = SOURCE, force: bool = False, classifier=None, extract=None,
-        before_commit=None) -> dict:
-    """Classify `path` (oam.geojson) and write it back atomically, merging by id."""
+        classes_path: Path | None = None) -> dict:
+    """Classify the features of `path` (oam.geojson, read only) into `classes_path`
+    (default: sibling oam_clases.json), merging by id with whatever is already there."""
     t0 = time.monotonic()
     path = Path(path)
-    original = load_collection(path)
-    features = copy.deepcopy(original)
+    classes_path = Path(classes_path) if classes_path is not None else path.with_name(CLASSES.name)
+    features = load_collection(path)
     if classifier is None:
         classifier = Classifier.load(MODEL)
     if extract is None:
@@ -186,16 +221,11 @@ def run(path: Path = SOURCE, force: bool = False, classifier=None, extract=None,
         def extract(item, feats):
             return item_crops(item, feats, hrefs)
 
-    stats = classify_features(features, classifier, extract, force=force)
-    results, snapshot = {}, {}
-    for old, f in zip(original, features):
-        new = {k: f["properties"].get(k) for k in KEYS}
-        if "clase" in f["properties"] and new != {k: old["properties"].get(k) for k in KEYS}:
-            results[f["properties"]["id"]] = new
-            snapshot[f["properties"]["id"]] = _fingerprint(old)
+    results: dict[str, dict] = {}
+    stats = classify_features(features, classifier, extract, force=force,
+                              classes=_read_classes(classes_path)["clases"], results=results)
     if results:
-        # The weekly scan may rewrite the file while we classify: merge with a version check.
-        _commit(path, results, snapshot, before_commit)
+        _merge_classes(classes_path, results, classifier.modelo)
     for pid, msg in stats["failed"]:
         print(f"{pid}: {msg}", file=sys.stderr)
     per = ", ".join(f"{k} {v}" for k, v in sorted(stats["por_clase"].items())) or "-"
@@ -283,7 +313,7 @@ def main(argv: list[str] | None = None) -> None:
     p = sub.add_parser("parity", help="Check ONNX vs Ultralytics .pt on OAM crops.")
     p.add_argument("--n", type=int, default=20)
     p.add_argument("--weights", type=Path, default=WEIGHTS)
-    c = sub.add_parser("classify", help="Classify docs/data/oam.geojson features.")
+    c = sub.add_parser("classify", help="Classify docs/data/oam.geojson features into oam_clases.json.")
     c.add_argument("--force", action="store_true")
     args = ap.parse_args(argv)
     if args.cmd == "export":

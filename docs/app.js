@@ -7,6 +7,27 @@ const COLORS = { alta: "#d7191c", media: "#fdae61", baja: "#ffe94d" };
 const CLASES = { maquina: "Máquina", bus: "Bus", camion: "Camión", otro: "Otro" };
 // OAM candidates the classifier rejected (bus, camión, otro); hidden unless the user asks.
 const discarded = (p) => p.clase != null && p.clase !== "maquina";
+// Classifier output (written by `classify`, separate from the weekly scan's oam.geojson).
+const CLASSES_FILE = "data/oam_clases.json";
+const CLASS_KEYS = ["clase", "prob_clase", "modelo", "confianza"];
+
+// Merge a stored classification only while the feature keeps the same position and item.
+function applyClasses(feats, clases) {
+  for (const f of feats) {
+    const c = clases[f.properties.id];
+    if (!c || !Array.isArray(c.coords) || c.item !== f.properties.item) continue;
+    const [lon, lat] = f.geometry.coordinates;
+    if (c.coords[0] !== lon || c.coords[1] !== lat) continue;
+    for (const k of CLASS_KEYS) if (c[k] !== undefined) f.properties[k] = c[k];
+  }
+}
+
+async function loadClasses() {
+  try {
+    const r = await fetch(CLASSES_FILE, { cache: "no-cache" });
+    return r.ok ? (await r.json()).clases || {} : {};
+  } catch (e) { return {}; }
+}
 
 function clasificacion(p) {
   if (p.clase == null) return "Sin clasificar";
@@ -106,6 +127,7 @@ async function load() {
       const r = await fetch(s.file, { cache: "no-cache" });
       if (!r.ok) continue;
       const fc = await r.json();
+      if (s.key === "oam") applyClasses(fc.features, await loadClasses());
       features.push(...fc.features);
       if (fc.metadata) metas.push(fc.metadata);
     } catch (e) { console.warn("No se pudo cargar", s.file, e); }
