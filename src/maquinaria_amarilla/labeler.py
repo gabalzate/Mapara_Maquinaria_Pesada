@@ -163,9 +163,13 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         if urlsplit(self.path).path != "/api/label":
             return self._not_found()
+        # Same-origin: the Host must be this loopback server, and any Origin must equal it.
         port = self.server.server_address[1]
+        host = self.headers.get("Host", "")
+        if host not in (f"127.0.0.1:{port}", f"localhost:{port}"):
+            return self._json(HTTPStatus.FORBIDDEN, {"error": "host no permitido"})
         origin = self.headers.get("Origin")
-        if origin is not None and origin not in (f"http://127.0.0.1:{port}", f"http://localhost:{port}"):
+        if origin is not None and origin != f"http://{host}":
             return self._json(HTTPStatus.FORBIDDEN, {"error": "origen no permitido"})
         site = self.headers.get("Sec-Fetch-Site")
         if site is not None and site not in ("same-origin", "none"):

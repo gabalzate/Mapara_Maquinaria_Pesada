@@ -144,10 +144,23 @@ def test_same_origin_and_no_origin_accepted(server):
     port = srv.server_address[1]
     same = {"Origin": base, "Sec-Fetch-Site": "same-origin", "Content-Type": "application/json; charset=utf-8"}
     assert post(base + "/api/label", {"id": "c1", "label": "camion"}, same)[0] == 200
-    assert post(base + "/api/label", {"id": "c2", "label": "bus"}, {"Origin": f"http://localhost:{port}"})[0] == 200
+    local = {"Host": f"localhost:{port}", "Origin": f"http://localhost:{port}"}
+    assert post(base + "/api/label", {"id": "c2", "label": "bus"}, local)[0] == 200
     assert post(base + "/api/label", {"id": "c1", "label": "otro"})[0] == 200
     labels = json.loads((tmp / "labels.json").read_text())
     assert labels["c1"]["label"] == "otro" and labels["c2"]["label"] == "bus"
+
+
+def test_origin_must_match_request_host_and_file_unchanged(server):
+    srv, base, tmp = server
+    port = srv.server_address[1]
+    assert post(base + "/api/label", {"id": "c1", "label": "maquina"})[0] == 200
+    before = (tmp / "labels.json").read_bytes()
+    # Origin names the other loopback alias than the Host actually requested.
+    assert post(base + "/api/label", {"id": "c1", "label": "otro"}, {"Origin": f"http://localhost:{port}"})[0] == 403
+    # Foreign Host (DNS rebinding) is rejected even without Origin.
+    assert post(base + "/api/label", {"id": "c1", "label": "otro"}, {"Host": f"evil.example:{port}"})[0] == 403
+    assert (tmp / "labels.json").read_bytes() == before
 
 
 def test_page_loads_saver_and_posts_json(server):
@@ -204,6 +217,42 @@ def test_saver_serializes_and_rolls_back_only_latest(tmp_path):
     assert out["ordered"] == {"shown": "otro", "server": "otro"}
     assert out["olderFail"] == {"shown": "otro", "first": False, "second": True}
     assert out["single"] == {"shown": "camion", "reviewed": True, "ok": False, "rolledBack": True}
+
+
+E2E_JS = """
+const { createSaver } = require(%s);
+const base = %s;
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+let calls = 0;
+const saver = createSaver(async (id, label) => {
+  if (++calls === 1) await sleep(300);  // first (older) selection is slow
+  const r = await fetch(base + "/api/label", {
+    method: "POST", headers: {"Content-Type": "application/json"},
+    body: JSON.stringify({id, label}),
+  });
+  if (!r.ok) throw new Error("HTTP " + r.status);
+});
+(async () => {
+  const item = {id: "c1", label: null, reviewed: false};
+  saver.save(item, "bus");
+  const last = await saver.save(item, "maquina");
+  const exported = await (await fetch(base + "/api/export")).json();
+  console.log(JSON.stringify({ok: last.ok, shown: item.label, exported: exported.c1.label}));
+})();
+"""
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node not installed")
+def test_rapid_corrections_end_with_shown_label_exported_by_real_server(server, tmp_path):
+    _, base, _ = server
+    html = (STATIC / "index.html").read_text()
+    js = html.split('<script id="saver">', 1)[1].split("</script>", 1)[0]
+    saver_file = tmp_path / "saver_e2e.js"
+    saver_file.write_text(js)
+    code = E2E_JS % (json.dumps(str(saver_file)), json.dumps(base))
+    proc = subprocess.run(["node", "-e", code], capture_output=True, text=True, timeout=30)
+    assert proc.returncode == 0, proc.stderr
+    assert json.loads(proc.stdout) == {"ok": True, "shown": "maquina", "exported": "maquina"}
 
 
 def test_path_traversal_returns_404(server):
