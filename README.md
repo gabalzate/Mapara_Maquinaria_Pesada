@@ -198,7 +198,10 @@ Every OAM candidate therefore goes through a classifier:
 1. A 32 m × 32 m crop (224 px) is read around the candidate (`crops.py`).
 2. A YOLO classification model (`yolo11n-cls`, exported to ONNX and run with
    `onnxruntime`, no PyTorch needed) labels it `maquina`, `bus`, `camion` or `otro`.
-3. The map shows only `maquina` by default; "Mostrar descartados" reveals the rest.
+3. Results go to `docs/data/oam_clases.json` (by candidate id, with its coordinates and
+   image), never into `oam.geojson`, so the weekly scan and the classifier never rewrite the
+   same file; classifier runs serialize with a file lock. The map merges both files and shows
+   only `maquina` by default; "Mostrar descartados" reveals the rest.
    For machines, `confianza` comes from the classifier probability
    (≥ 0.9 alta, ≥ 0.6 media).
 
@@ -254,7 +257,9 @@ was scanned, so the next run only processes new imagery or newer scenes.
 
 ### Output
 
-`docs/data/oam.geojson` and `docs/data/s2.geojson`, one point per detection:
+`docs/data/oam.geojson` and `docs/data/s2.geojson`, one point per detection, plus
+`docs/data/oam_clases.json` with the classifier result per OAM candidate
+(`clase`, `prob_clase`, `modelo`, `confianza`):
 
 | Property | Example |
 |---|---|
