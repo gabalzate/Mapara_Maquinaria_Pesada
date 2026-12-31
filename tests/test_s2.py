@@ -50,3 +50,18 @@ def test_bare_soil_mask_separates_soil_from_forest():
     b08 = np.hstack([soil[3], forest[3]])
     m = bare_soil_mask(b04, b08)
     assert m[:, :10].all() and not m[:, 10:].any()
+
+
+def test_strip_signatures_removes_expired_sas_tokens():
+    import pystac
+    from datetime import datetime
+
+    from maquinaria_amarilla.s2 import strip_signatures
+
+    item = pystac.Item("x", None, None, datetime(2026, 1, 1), {})
+    item.add_asset("B04", pystac.Asset("https://a.blob/B04.tif?st=1&se=2&sig=abc"))
+    item.add_asset("SCL", pystac.Asset("https://a.blob/SCL.tif"))
+    clean = strip_signatures(item)
+    assert clean.assets["B04"].href == "https://a.blob/B04.tif"
+    assert clean.assets["SCL"].href == "https://a.blob/SCL.tif"
+    assert item.assets["B04"].href.endswith("sig=abc")  # original untouched

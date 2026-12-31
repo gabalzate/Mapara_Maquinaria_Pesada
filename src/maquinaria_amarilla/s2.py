@@ -81,6 +81,19 @@ def best_scenes(months: int = 6) -> dict[str, object]:
     return best
 
 
+def strip_signatures(item):
+    """Copy of item with SAS query strings removed from asset hrefs."""
+    clean = item.clone()
+    for asset in clean.assets.values():
+        asset.href = asset.href.split("?", 1)[0]
+    return clean
+
+
+def fresh_sign(item):
+    """Planetary Computer SAS tokens expire (~1 h); re-sign right before reading."""
+    return planetary_computer.sign(strip_signatures(item))
+
+
 def reflectance(dn: np.ndarray, item) -> np.ndarray:
     offset = 1000 if str(item.properties.get("s2:processing_baseline", "00")) >= "04.00" else 0
     return (dn.astype(np.float32) - offset) / 10000.0
@@ -180,7 +193,7 @@ def run(tiles: list[str] | None = None, max_tiles: int | None = None, months: in
     print(f"S2: {len(scenes)} tiles over Colombia, {len(todo)} to scan", file=sys.stderr)
     for i, (tile, item) in enumerate(todo[:max_tiles]):
         try:
-            feats = scan_tile(item)
+            feats = scan_tile(fresh_sign(item))
         except Exception as exc:  # transient network/COG failure: retry next run
             print(f"  [{i + 1}] {tile} failed: {exc}", file=sys.stderr)
             continue
